@@ -1,8 +1,7 @@
 package main
 
 //
-// a MapReduce pseudo-application to test that workers
-// execute reduce tasks in parallel.
+// 一个 MapReduce 伪应用程序，用于测试工作进程是否并行执行 reduce 任务。
 //
 // go build -buildmode=plugin rtiming.go
 //
@@ -15,8 +14,7 @@ import "time"
 import "io/ioutil"
 
 func nparallel(phase string) int {
-	// create a file so that other workers will see that
-	// we're running at the same time as them.
+	// 创建一个文件，以便其他工作进程能够看到我们正在与它们同时运行。
 	pid := os.Getpid()
 	myfilename := fmt.Sprintf("mr-worker-%s-%d", phase, pid)
 	err := ioutil.WriteFile(myfilename, []byte("x"), 0666)
@@ -24,8 +22,8 @@ func nparallel(phase string) int {
 		panic(err)
 	}
 
-	// are any other workers running?
-	// find their PIDs by scanning directory for mr-worker-XXX files.
+	// 是否有其他工作进程正在运行？
+	// 通过扫描目录中的 mr-worker-XXX 文件来找到它们的 PID。
 	dd, err := os.Open(".")
 	if err != nil {
 		panic(err)
@@ -42,7 +40,7 @@ func nparallel(phase string) int {
 		if n == 1 && err == nil {
 			err := syscall.Kill(xpid, 0)
 			if err == nil {
-				// if err == nil, xpid is alive.
+				// 如果 err == nil，则 xpid 进程仍然存活。
 				ret += 1
 			}
 		}

@@ -1,13 +1,12 @@
 package main
 
 //
-// start a worker process, which is implemented
-// in ../mr/worker.go. typically there will be
-// multiple worker processes, talking to one coordinator.
+// 启动一个工作进程，该进程在 ../mr/worker.go 中实现。
+// 通常会有多个工作进程，与一个协调者进行通信。
 //
 // go run mrworker.go wc.so
 //
-// Please do not change this file.
+// 请不要修改此文件。
 //
 
 import "6.824/mr"
@@ -27,10 +26,8 @@ func main() {
 	mr.Worker(mapf, reducef)
 }
 
-//
-// load the application Map and Reduce functions
-// from a plugin file, e.g. ../mrapps/wc.so
-//
+// 从插件文件加载应用程序的 Map 和 Reduce 函数
+// 例如 ../mrapps/wc.so
 func loadPlugin(filename string) (func(string, string) []mr.KeyValue, func(string, []string) string) {
 	p, err := plugin.Open(filename)
 	if err != nil {

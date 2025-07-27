@@ -1,7 +1,7 @@
 package main
 
 //
-// simple sequential MapReduce.
+// 简单的顺序执行 MapReduce。
 //
 // go run mrsequential.go wc.so pg*.txt
 //
@@ -14,10 +14,10 @@ import "log"
 import "io/ioutil"
 import "sort"
 
-// for sorting by key.
+// 用于按键排序。
 type ByKey []mr.KeyValue
 
-// for sorting by key.
+// 用于按键排序。
 func (a ByKey) Len() int           { return len(a) }
 func (a ByKey) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
 func (a ByKey) Less(i, j int) bool { return a[i].Key < a[j].Key }
@@ -31,9 +31,7 @@ func main() {
 	mapf, reducef := loadPlugin(os.Args[1])
 
 	//
-	// read each input file,
-	// pass it to Map,
-	// accumulate the intermediate Map output.
+	// 读取每个输入文件，将其传递给Map函数，累积Map的中间输出结果。
 	//
 	intermediate := []mr.KeyValue{}
 	for _, filename := range os.Args[2:] {
@@ -51,19 +49,23 @@ func main() {
 	}
 
 	//
-	// a big difference from real MapReduce is that all the
-	// intermediate data is in one place, intermediate[],
-	// rather than being partitioned into NxM buckets.
+	// 与真正的MapReduce的一个重大区别是，所有的中间数据都在一个地方，即intermediate[]中，而不是被分区到NxM个桶中。
 	//
 
+	// TODO:
+	// 		1.这里的ByKey(intermediate)不是函数调用，而是将intermediate切片（类型为[]mr.KeyValue）转换为ByKey类型。
+	//			1.1 ByKey是在代码中定义的类型，本质上也是[]mr.KeyValue类型的别名，具体见代码type ByKey []mr.KeyValue。
+	// 		2.在Go中，要使用sort.Sort()函数，需要传入一个实现了sort.Interface接口的值。这个接口要求实现三个方法：
+	//			2.1 Len()：返回集合长度
+	//			2.2 Less(i, j int) bool：比较第i个和第j个元素
+	//			2.3 Swap(i, j int)：交换第i个和第j个元素
 	sort.Sort(ByKey(intermediate))
 
 	oname := "mr-out-0"
 	ofile, _ := os.Create(oname)
 
 	//
-	// call Reduce on each distinct key in intermediate[],
-	// and print the result to mr-out-0.
+	// 对intermediate[]中的每个不同键调用Reduce函数，并将结果打印到mr-out-0文件中。
 	//
 	i := 0
 	for i < len(intermediate) {
@@ -77,7 +79,7 @@ func main() {
 		}
 		output := reducef(intermediate[i].Key, values)
 
-		// this is the correct format for each line of Reduce output.
+		// 这是每行Reduce输出的正确格式。
 		fmt.Fprintf(ofile, "%v %v\n", intermediate[i].Key, output)
 
 		i = j
@@ -86,10 +88,8 @@ func main() {
 	ofile.Close()
 }
 
-//
-// load the application Map and Reduce functions
-// from a plugin file, e.g. ../mrapps/wc.so
-//
+// 从插件文件加载应用程序的Map和Reduce函数
+// 例如从 ../mrapps/wc.so
 func loadPlugin(filename string) (func(string, string) []mr.KeyValue, func(string, []string) string) {
 	p, err := plugin.Open(filename)
 	if err != nil {

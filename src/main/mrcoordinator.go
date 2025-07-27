@@ -1,12 +1,11 @@
 package main
 
 //
-// start the coordinator process, which is implemented
-// in ../mr/coordinator.go
+// 启动协调者进程，该进程在 ../mr/coordinator.go 中实现
 //
 // go run mrcoordinator.go pg*.txt
 //
-// Please do not change this file.
+// 请不要修改此文件。
 //
 
 import "6.824/mr"

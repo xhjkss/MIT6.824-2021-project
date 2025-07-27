@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
 
 #
-# basic map-reduce test
+# 基础 map-reduce 测试
 #
 
 #RACE=
 
-# comment this to run the tests without the Go race detector.
+# 注释此行以在不使用 Go race detector 的情况下运行测试
 RACE=-race
 
-# run the test in a fresh sub-directory.
+# 在新的子目录中运行测试
 rm -rf mr-tmp
 mkdir mr-tmp || exit 1
 cd mr-tmp || exit 1
 rm -f mr-*
 
-# make sure software is freshly built.
+# 确保软件是最新构建的
 (cd ../../mrapps && go build $RACE -buildmode=plugin wc.go) || exit 1
 (cd ../../mrapps && go build $RACE -buildmode=plugin indexer.go) || exit 1
 (cd ../../mrapps && go build $RACE -buildmode=plugin mtiming.go) || exit 1
@@ -31,9 +31,9 @@ rm -f mr-*
 failed_any=0
 
 #########################################################
-# first word-count
+# 第一个词频统计测试
 
-# generate the correct output
+# 生成正确的输出
 ../mrsequential ../../mrapps/wc.so ../pg*txt || exit 1
 sort mr-out-0 > mr-correct-wc.txt
 rm -f mr-out*
@@ -43,19 +43,19 @@ echo '***' Starting wc test.
 timeout -k 2s 180s ../mrcoordinator ../pg*txt &
 pid=$!
 
-# give the coordinator time to create the sockets.
+# 给协调器时间来创建套接字
 sleep 1
 
-# start multiple workers.
+# 启动多个工作进程
 timeout -k 2s 180s ../mrworker ../../mrapps/wc.so &
 timeout -k 2s 180s ../mrworker ../../mrapps/wc.so &
 timeout -k 2s 180s ../mrworker ../../mrapps/wc.so &
 
-# wait for the coordinator to exit.
+# 等待协调器退出
 wait $pid
 
-# since workers are required to exit when a job is completely finished,
-# and not before, that means the job has finished.
+# 由于工作进程需要在作业完全完成时退出，
+# 而不是在此之前，这意味着作业已经完成
 sort mr-out* | grep . > mr-wc-all
 if cmp mr-wc-all mr-correct-wc.txt
 then
@@ -66,14 +66,14 @@ else
   failed_any=1
 fi
 
-# wait for remaining workers and coordinator to exit.
+# 等待剩余的工作进程和协调器退出
 wait
 
 #########################################################
-# now indexer
+# 现在是索引器测试
 rm -f mr-*
 
-# generate the correct output
+# 生成正确的输出
 ../mrsequential ../../mrapps/indexer.so ../pg*txt || exit 1
 sort mr-out-0 > mr-correct-indexer.txt
 rm -f mr-out*
@@ -83,7 +83,7 @@ echo '***' Starting indexer test.
 timeout -k 2s 180s ../mrcoordinator ../pg*txt &
 sleep 1
 
-# start multiple workers
+# 启动多个工作进程
 timeout -k 2s 180s ../mrworker ../../mrapps/indexer.so &
 timeout -k 2s 180s ../mrworker ../../mrapps/indexer.so
 
@@ -179,36 +179,35 @@ fi
 wait
 
 #########################################################
-# test whether any worker or coordinator exits before the
-# task has completed (i.e., all output files have been finalized)
+# 测试是否有任何工作进程或协调器在
+# 任务完成之前退出（即所有输出文件都已完成）
 rm -f mr-*
 
 echo '***' Starting early exit test.
 
 timeout -k 2s 180s ../mrcoordinator ../pg*txt &
 
-# give the coordinator time to create the sockets.
+# 给协调器时间来创建套接字
 sleep 1
 
-# start multiple workers.
+# 启动多个工作进程
 timeout -k 2s 180s ../mrworker ../../mrapps/early_exit.so &
 timeout -k 2s 180s ../mrworker ../../mrapps/early_exit.so &
 timeout -k 2s 180s ../mrworker ../../mrapps/early_exit.so &
 
-# wait for any of the coord or workers to exit
-# `jobs` ensures that any completed old processes from other tests
-# are not waited upon
+# 等待协调器或工作进程中的任何一个退出
+# `jobs` 确保不会等待其他测试中已完成的旧进程
 jobs &> /dev/null
 wait -n
 
-# a process has exited. this means that the output should be finalized
-# otherwise, either a worker or the coordinator exited early
+# 一个进程已退出。这意味着输出应该已经完成
+# 否则，工作进程或协调器提前退出了
 sort mr-out* | grep . > mr-wc-all-initial
 
-# wait for remaining workers and coordinator to exit.
+# 等待剩余的工作进程和协调器退出
 wait
 
-# compare initial and final outputs
+# 比较初始和最终输出
 sort mr-out* | grep . > mr-wc-all-final
 if cmp mr-wc-all-final mr-wc-all-initial
 then
@@ -223,7 +222,7 @@ rm -f mr-*
 #########################################################
 echo '***' Starting crash test.
 
-# generate the correct output
+# 生成正确的输出
 ../mrsequential ../../mrapps/nocrash.so ../pg*txt || exit 1
 sort mr-out-0 > mr-correct-crash.txt
 rm -f mr-out*
@@ -232,10 +231,10 @@ rm -f mr-done
 (timeout -k 2s 180s ../mrcoordinator ../pg*txt ; touch mr-done ) &
 sleep 1
 
-# start multiple workers
+# 启动多个工作进程
 timeout -k 2s 180s ../mrworker ../../mrapps/crash.so &
 
-# mimic rpc.go's coordinatorSock()
+# 模拟 rpc.go 的 coordinatorSock()
 SOCKNAME=/var/tmp/824-mr-`id -u`
 
 ( while [ -e $SOCKNAME -a ! -f mr-done ]

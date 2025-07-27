@@ -1,7 +1,7 @@
 package main
 
 //
-// same as crash.go but doesn't actually crash.
+// 与 crash.go 相同，但实际上不会崩溃。
 //
 // go build -buildmode=plugin nocrash.go
 //
@@ -18,7 +18,7 @@ func maybeCrash() {
 	max := big.NewInt(1000)
 	rr, _ := crand.Int(crand.Reader, max)
 	if false && rr.Int64() < 500 {
-		// crash!
+		// 崩溃！
 		os.Exit(1)
 	}
 }
@@ -37,7 +37,7 @@ func Map(filename string, contents string) []mr.KeyValue {
 func Reduce(key string, values []string) string {
 	maybeCrash()
 
-	// sort values to ensure deterministic output.
+	// 对值进行排序以确保输出的确定性。
 	vv := make([]string, len(values))
 	copy(vv, values)
 	sort.Strings(vv)

@@ -1,9 +1,7 @@
 package main
 
 //
-// a MapReduce pseudo-application that counts the number of times map/reduce
-// tasks are run, to test whether jobs are assigned multiple times even when
-// there is no failure.
+// 一个 MapReduce 伪应用程序，用于统计 map/reduce 任务运行的次数，测试在没有故障的情况下作业是否会被多次分配。
 //
 // go build -buildmode=plugin crash.go
 //
