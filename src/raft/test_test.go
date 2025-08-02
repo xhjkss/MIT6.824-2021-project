@@ -1,11 +1,10 @@
 package raft
 
 //
-// Raft tests.
+// Raft 测试。
 //
-// we will use the original test_test.go to test your code for grading.
-// so, while you can modify this code to help you debug, please
-// test with the original before submitting.
+// 我们将使用原始的 test_test.go 来测试你的代码进行评分。
+// 所以，虽然你可以修改这些代码来帮助调试，但请在提交前使用原始版本进行测试。
 //
 
 import "testing"
@@ -15,8 +14,7 @@ import "math/rand"
 import "sync/atomic"
 import "sync"
 
-// The tester generously allows solutions to complete elections in one second
-// (much more than the paper's range of timeouts).
+// 测试器慷慨地允许解决方案在一秒内完成选举(远超过论文中超时时间的范围)。
 const RaftElectionTimeout = 1000 * time.Millisecond
 
 func TestInitialElection2A(t *testing.T) {
@@ -26,25 +24,24 @@ func TestInitialElection2A(t *testing.T) {
 
 	cfg.begin("Test (2A): initial election")
 
-	// is a leader elected?
+	// 是否选出了领导者？
 	cfg.checkOneLeader()
 
-	// sleep a bit to avoid racing with followers learning of the
-	// election, then check that all peers agree on the term.
+	// 稍微休眠一下以避免与跟随者学习选举结果产生竞争，然后检查所有节点是否在任期上达成一致。
 	time.Sleep(50 * time.Millisecond)
 	term1 := cfg.checkTerms()
 	if term1 < 1 {
 		t.Fatalf("term is %v, but should be at least 1", term1)
 	}
 
-	// does the leader+term stay the same if there is no network failure?
+	// 如果没有网络故障，领导者+任期是否保持不变？
 	time.Sleep(2 * RaftElectionTimeout)
 	term2 := cfg.checkTerms()
 	if term1 != term2 {
 		fmt.Printf("warning: term changed even though there were no failures")
 	}
 
-	// there should still be a leader.
+	// 应该仍然有一个领导者。
 	cfg.checkOneLeader()
 
 	cfg.end()
@@ -59,27 +56,25 @@ func TestReElection2A(t *testing.T) {
 
 	leader1 := cfg.checkOneLeader()
 
-	// if the leader disconnects, a new one should be elected.
+	// 如果领导者断开连接，应该选出一个新的领导者。
 	cfg.disconnect(leader1)
 	cfg.checkOneLeader()
 
-	// if the old leader rejoins, that shouldn't
-	// disturb the new leader.
+	// 如果旧领导者重新加入，这不应该干扰新领导者。
 	cfg.connect(leader1)
 	leader2 := cfg.checkOneLeader()
 
-	// if there's no quorum, no leader should
-	// be elected.
+	// 如果没有法定人数，就不应该选出领导者。
 	cfg.disconnect(leader2)
 	cfg.disconnect((leader2 + 1) % servers)
 	time.Sleep(2 * RaftElectionTimeout)
 	cfg.checkNoLeader()
 
-	// if a quorum arises, it should elect a leader.
+	// 如果形成了法定人数，就应该选出一个领导者。
 	cfg.connect((leader2 + 1) % servers)
 	cfg.checkOneLeader()
 
-	// re-join of last node shouldn't prevent leader from existing.
+	// 最后一个节点的重新加入不应该阻止领导者的存在。
 	cfg.connect(leader2)
 	cfg.checkOneLeader()
 
@@ -97,7 +92,7 @@ func TestManyElections2A(t *testing.T) {
 
 	iters := 10
 	for ii := 1; ii < iters; ii++ {
-		// disconnect three nodes
+		// 断开三个节点的连接
 		i1 := rand.Int() % servers
 		i2 := rand.Int() % servers
 		i3 := rand.Int() % servers
@@ -105,8 +100,7 @@ func TestManyElections2A(t *testing.T) {
 		cfg.disconnect(i2)
 		cfg.disconnect(i3)
 
-		// either the current leader should still be alive,
-		// or the remaining four should elect a new one.
+		// 要么当前领导者仍然存活，要么剩余的四个节点应该选出一个新的领导者。
 		cfg.checkOneLeader()
 
 		cfg.connect(i1)
@@ -142,10 +136,7 @@ func TestBasicAgree2B(t *testing.T) {
 	cfg.end()
 }
 
-//
-// check, based on counting bytes of RPCs, that
-// each command is sent to each peer just once.
-//
+// 检查，基于 RPC 字节计数，每个命令只发送给每个对等节点一次。
 func TestRPCBytes2B(t *testing.T) {
 	servers := 3
 	cfg := make_config(t, servers, false, false)
@@ -186,24 +177,21 @@ func TestFailAgree2B(t *testing.T) {
 
 	cfg.one(101, servers, false)
 
-	// disconnect one follower from the network.
+	// 将一个跟随者从网络中断开。
 	leader := cfg.checkOneLeader()
 	cfg.disconnect((leader + 1) % servers)
 
-	// the leader and remaining follower should be
-	// able to agree despite the disconnected follower.
+	// 领导者和剩余的跟随者应该能够在断开连接的跟随者的情况下达成一致。
 	cfg.one(102, servers-1, false)
 	cfg.one(103, servers-1, false)
 	time.Sleep(RaftElectionTimeout)
 	cfg.one(104, servers-1, false)
 	cfg.one(105, servers-1, false)
 
-	// re-connect
+	// 重新连接
 	cfg.connect((leader + 1) % servers)
 
-	// the full set of servers should preserve
-	// previous agreements, and be able to agree
-	// on new commands.
+	// 完整的服务器集合应该保留之前的协议，并且能够就新命令达成一致。
 	cfg.one(106, servers, true)
 	time.Sleep(RaftElectionTimeout)
 	cfg.one(107, servers, true)
@@ -220,7 +208,7 @@ func TestFailNoAgree2B(t *testing.T) {
 
 	cfg.one(10, servers, false)
 
-	// 3 of 5 followers disconnect
+	// 5 个跟随者中有 3 个断开连接
 	leader := cfg.checkOneLeader()
 	cfg.disconnect((leader + 1) % servers)
 	cfg.disconnect((leader + 2) % servers)
@@ -241,13 +229,12 @@ func TestFailNoAgree2B(t *testing.T) {
 		t.Fatalf("%v committed but no majority", n)
 	}
 
-	// repair
+	// 修复
 	cfg.connect((leader + 1) % servers)
 	cfg.connect((leader + 2) % servers)
 	cfg.connect((leader + 3) % servers)
 
-	// the disconnected majority may have chosen a leader from
-	// among their own ranks, forgetting index 2.
+	// 断开连接的多数可能已经从他们自己中选出了一个领导者，忘记了索引 2。
 	leader2 := cfg.checkOneLeader()
 	index2, _, ok2 := cfg.rafts[leader2].Start(30)
 	if ok2 == false {
@@ -273,14 +260,14 @@ func TestConcurrentStarts2B(t *testing.T) {
 loop:
 	for try := 0; try < 5; try++ {
 		if try > 0 {
-			// give solution some time to settle
+			// 给解决方案一些时间来稳定
 			time.Sleep(3 * time.Second)
 		}
 
 		leader := cfg.checkOneLeader()
 		_, term, ok := cfg.rafts[leader].Start(1)
 		if !ok {
-			// leader moved on really quickly
+			// 领导者进展得非常快
 			continue
 		}
 
@@ -307,7 +294,7 @@ loop:
 
 		for j := 0; j < servers; j++ {
 			if t, _ := cfg.rafts[j].GetState(); t != term {
-				// term changed -- can't expect low RPC counts
+				// 任期已更改 -- 不能期望低的 RPC 计数
 				continue loop
 			}
 		}
@@ -318,9 +305,7 @@ loop:
 			cmd := cfg.wait(index, servers, term)
 			if ix, ok := cmd.(int); ok {
 				if ix == -1 {
-					// peers have moved on to later terms
-					// so we can't expect all Start()s to
-					// have succeeded
+					// 对等节点已进入后续任期，所以我们不能期望所有的 Start() 都成功了
 					failed = true
 					break
 				}
@@ -331,7 +316,7 @@ loop:
 		}
 
 		if failed {
-			// avoid leaking goroutines
+			// 避免 goroutine 泄漏
 			go func() {
 				for range is {
 				}
@@ -372,28 +357,28 @@ func TestRejoin2B(t *testing.T) {
 
 	cfg.one(101, servers, true)
 
-	// leader network failure
+	// 领导者网络故障
 	leader1 := cfg.checkOneLeader()
 	cfg.disconnect(leader1)
 
-	// make old leader try to agree on some entries
+	// 让旧领导者尝试就一些条目达成一致
 	cfg.rafts[leader1].Start(102)
 	cfg.rafts[leader1].Start(103)
 	cfg.rafts[leader1].Start(104)
 
-	// new leader commits, also for index=2
+	// 新领导者提交，也针对索引=2
 	cfg.one(103, 2, true)
 
-	// new leader network failure
+	// 新领导者网络故障
 	leader2 := cfg.checkOneLeader()
 	cfg.disconnect(leader2)
 
-	// old leader connected again
+	// 旧领导者再次连接
 	cfg.connect(leader1)
 
 	cfg.one(104, 2, true)
 
-	// all together now
+	// 现在一起
 	cfg.connect(leader2)
 
 	cfg.one(105, servers, true)
@@ -410,13 +395,13 @@ func TestBackup2B(t *testing.T) {
 
 	cfg.one(rand.Int(), servers, true)
 
-	// put leader and one follower in a partition
+	// 将leader和一名follower放入一个分区
 	leader1 := cfg.checkOneLeader()
 	cfg.disconnect((leader1 + 2) % servers)
 	cfg.disconnect((leader1 + 3) % servers)
 	cfg.disconnect((leader1 + 4) % servers)
 
-	// submit lots of commands that won't commit
+	// 提交大量不会提交的命令
 	for i := 0; i < 50; i++ {
 		cfg.rafts[leader1].Start(rand.Int())
 	}
@@ -426,17 +411,17 @@ func TestBackup2B(t *testing.T) {
 	cfg.disconnect((leader1 + 0) % servers)
 	cfg.disconnect((leader1 + 1) % servers)
 
-	// allow other partition to recover
+	// 允许其他分区恢复
 	cfg.connect((leader1 + 2) % servers)
 	cfg.connect((leader1 + 3) % servers)
 	cfg.connect((leader1 + 4) % servers)
 
-	// lots of successful commands to new group.
+	// 大量成功命令发送到新组。
 	for i := 0; i < 50; i++ {
 		cfg.one(rand.Int(), 3, true)
 	}
 
-	// now another partitioned leader and one follower
+	// 现在是另一个分区leader和一名follower
 	leader2 := cfg.checkOneLeader()
 	other := (leader1 + 2) % servers
 	if leader2 == other {
@@ -444,14 +429,14 @@ func TestBackup2B(t *testing.T) {
 	}
 	cfg.disconnect(other)
 
-	// lots more commands that won't commit
+	// 更多不会提交的命令
 	for i := 0; i < 50; i++ {
 		cfg.rafts[leader2].Start(rand.Int())
 	}
 
 	time.Sleep(RaftElectionTimeout / 2)
 
-	// bring original leader back to life,
+	// 让原始leader恢复
 	for i := 0; i < servers; i++ {
 		cfg.disconnect(i)
 	}
@@ -459,12 +444,12 @@ func TestBackup2B(t *testing.T) {
 	cfg.connect((leader1 + 1) % servers)
 	cfg.connect(other)
 
-	// lots of successful commands to new group.
+	// 大量成功命令发送到新组。
 	for i := 0; i < 50; i++ {
 		cfg.one(rand.Int(), 3, true)
 	}
 
-	// now everyone
+	// 现在所有人
 	for i := 0; i < servers; i++ {
 		cfg.connect(i)
 	}
@@ -500,7 +485,7 @@ func TestCount2B(t *testing.T) {
 loop:
 	for try := 0; try < 5; try++ {
 		if try > 0 {
-			// give solution some time to settle
+			// 给解决方案一些时间来稳定
 			time.Sleep(3 * time.Second)
 		}
 
@@ -510,7 +495,7 @@ loop:
 		iters := 10
 		starti, term, ok := cfg.rafts[leader].Start(1)
 		if !ok {
-			// leader moved on really quickly
+			// leader移动得非常快
 			continue
 		}
 		cmds := []int{}
@@ -519,11 +504,11 @@ loop:
 			cmds = append(cmds, x)
 			index1, term1, ok := cfg.rafts[leader].Start(x)
 			if term1 != term {
-				// Term changed while starting
+				// 启动时任期发生变化
 				continue loop
 			}
 			if !ok {
-				// No longer the leader, so term has changed
+				// 不再是leader，因此任期已更改
 				continue loop
 			}
 			if starti+i != index1 {
@@ -535,7 +520,7 @@ loop:
 			cmd := cfg.wait(starti+i, servers, term)
 			if ix, ok := cmd.(int); ok == false || ix != cmds[i-1] {
 				if ix == -1 {
-					// term changed -- try again
+					// 任期已更改 -- 重试
 					continue loop
 				}
 				t.Fatalf("wrong value %v committed for index %v; expected %v\n", cmd, starti+i, cmds)
@@ -546,8 +531,7 @@ loop:
 		total2 = 0
 		for j := 0; j < servers; j++ {
 			if t, _ := cfg.rafts[j].GetState(); t != term {
-				// term changed -- can't expect low RPC counts
-				// need to keep going to update total2
+				// 任期已更改 -- 不能期望低的RPC计数需要继续以更新total2
 				failed = true
 			}
 			total2 += cfg.rpcCount(j)
@@ -592,7 +576,7 @@ func TestPersist12C(t *testing.T) {
 
 	cfg.one(11, servers, true)
 
-	// crash and re-start all
+	// 崩溃并重新启动所有
 	for i := 0; i < servers; i++ {
 		cfg.start1(i, cfg.applier)
 	}
@@ -616,7 +600,7 @@ func TestPersist12C(t *testing.T) {
 	cfg.start1(leader2, cfg.applier)
 	cfg.connect(leader2)
 
-	cfg.wait(4, servers, -1) // wait for leader2 to join before killing i3
+	cfg.wait(4, servers, -1) // 等待leader2加入后再杀死i3
 
 	i3 := (cfg.checkOneLeader() + 1) % servers
 	cfg.disconnect(i3)
@@ -705,16 +689,10 @@ func TestPersist32C(t *testing.T) {
 	cfg.end()
 }
 
-//
-// Test the scenarios described in Figure 8 of the extended Raft paper. Each
-// iteration asks a leader, if there is one, to insert a command in the Raft
-// log.  If there is a leader, that leader will fail quickly with a high
-// probability (perhaps without committing the command), or crash after a while
-// with low probability (most likey committing the command).  If the number of
-// alive servers isn't enough to form a majority, perhaps start a new server.
-// The leader in a new term may try to finish replicating log entries that
-// haven't been committed yet.
-//
+// 测试扩展Raft论文图8中描述的场景。每次迭代都要求一个leader（如果存在）在Raft日志中插入一个命令。
+// 如果存在leader，该leader将以高概率快速失败（可能未提交命令），或者以低概率在一段时间后崩溃（很可能提交了命令）。
+// 如果存活服务器的数量不足以形成多数，则可能启动一个新服务器。
+// 新任期中的leader可能会尝试完成复制尚未提交的日志条目。
 func TestFigure82C(t *testing.T) {
 	servers := 5
 	cfg := make_config(t, servers, false, false)
@@ -869,7 +847,7 @@ func internalChurn(t *testing.T, unreliable bool) {
 
 	stop := int32(0)
 
-	// create concurrent clients
+	// 创建并发客户端
 	cfn := func(me int, ch chan []int) {
 		var ret []int
 		ret = nil
@@ -880,7 +858,7 @@ func internalChurn(t *testing.T, unreliable bool) {
 			index := -1
 			ok := false
 			for i := 0; i < servers; i++ {
-				// try them all, maybe one of them is a leader
+				// 尝试所有，也许其中一个是leader
 				cfg.mu.Lock()
 				rf := cfg.rafts[i]
 				cfg.mu.Unlock()
@@ -893,8 +871,8 @@ func internalChurn(t *testing.T, unreliable bool) {
 				}
 			}
 			if ok {
-				// maybe leader will commit our value, maybe not.
-				// but don't wait forever.
+				// 也许leader会提交我们的值，也许不会。
+				// 但不要永远等待。
 				for _, to := range []int{10, 20, 50, 100, 200} {
 					nd, cmd := cfg.nCommitted(index)
 					if nd > 0 {
@@ -944,10 +922,8 @@ func internalChurn(t *testing.T, unreliable bool) {
 			}
 		}
 
-		// Make crash/restart infrequent enough that the peers can often
-		// keep up, but not so infrequent that everything has settled
-		// down from one change to the next. Pick a value smaller than
-		// the election timeout, but not hugely smaller.
+		// 使崩溃/重启的频率足够低，以便对等节点通常可以跟上，但又不能太低，以至于一切都在两次变化之间稳定下来。
+		// 选择一个小于选举超时时间的值，但不要小太多。
 		time.Sleep((RaftElectionTimeout * 7) / 10)
 	}
 
@@ -1037,19 +1013,18 @@ func snapcommon(t *testing.T, name string, disconnect bool, reliable bool, crash
 			cfg.crash1(victim)
 			cfg.one(rand.Int(), servers-1, true)
 		}
-		// send enough to get a snapshot
+		// 发送足够数据以获取快照
 		for i := 0; i < SnapShotInterval+1; i++ {
 			cfg.rafts[sender].Start(rand.Int())
 		}
-		// let applier threads catch up with the Start()'s
+		// 让应用线程赶上Start()调用
 		cfg.one(rand.Int(), servers-1, true)
 
 		if cfg.LogSize() >= MAXLOGSIZE {
 			cfg.t.Fatalf("Log size too large")
 		}
 		if disconnect {
-			// reconnect a follower, who maybe behind and
-			// needs to rceive a snapshot to catch up.
+			// 重新连接一个follower，它可能落后了，需要接收快照才能赶上。
 			cfg.connect(victim)
 			cfg.one(rand.Int(), servers, true)
 			leader1 = cfg.checkOneLeader()

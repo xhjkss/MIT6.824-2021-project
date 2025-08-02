@@ -21,9 +21,7 @@ type T3 struct {
 	T3int999 int
 }
 
-//
-// test that we didn't break GOB.
-//
+// 测试我们没有破坏 GOB。
 func TestGOB(t *testing.T) {
 	e0 := errorCount
 
@@ -112,10 +110,8 @@ type T4 struct {
 	no  int
 }
 
-//
-// make sure we check capitalization
-// labgob prints one warning during this test.
-//
+// 确保我们检查了大小写。
+// labgob 在此测试期间会打印一个警告。
 func TestCapital(t *testing.T) {
 	e0 := errorCount
 
@@ -136,13 +132,11 @@ func TestCapital(t *testing.T) {
 	}
 }
 
+// 检查当我们通过 RPC 发送默认值时是否发出警告，
+// 但我们解码的目标（接收方）持有一个非默认值，
+// GOB 似乎没有像您期望的那样覆盖它。
 //
-// check that we warn when someone sends a default value over
-// RPC but the target into which we're decoding holds a non-default
-// value, which GOB seems not to overwrite as you'd expect.
-//
-// labgob does not print a warning.
-//
+// labgob 不会打印警告。
 func TestDefault(t *testing.T) {
 	e0 := errorCount
 
@@ -150,7 +144,7 @@ func TestDefault(t *testing.T) {
 		X int
 	}
 
-	// send a default value...
+	// 发送一个默认值...
 	dd1 := DD{}
 
 	w := new(bytes.Buffer)
@@ -158,8 +152,7 @@ func TestDefault(t *testing.T) {
 	e.Encode(dd1)
 	data := w.Bytes()
 
-	// and receive it into memory that already
-	// holds non-default values.
+	// 并将其接收到已经持有非默认值的内存中。
 	reply := DD{99}
 
 	r := bytes.NewBuffer(data)

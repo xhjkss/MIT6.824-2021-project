@@ -1,10 +1,8 @@
 package labgob
 
 //
-// trying to send non-capitalized fields over RPC produces a range of
-// misbehavior, including both mysterious incorrect computation and
-// outright crashes. so this wrapper around Go's encoding/gob warns
-// about non-capitalized field names.
+// 尝试通过 RPC 发送非大写字段会导致一系列异常行为，包括神秘的错误计算和直接崩溃。
+// 因此，这个 Go 的 encoding/gob 包装器会警告非大写字段名。
 //
 
 import "encoding/gob"
@@ -16,7 +14,7 @@ import "unicode"
 import "unicode/utf8"
 
 var mu sync.Mutex
-var errorCount int // for TestCapital
+var errorCount int // 用于 TestCapital
 var checked map[reflect.Type]bool
 
 type LabEncoder struct {
@@ -73,7 +71,7 @@ func checkType(t reflect.Type) {
 	k := t.Kind()
 
 	mu.Lock()
-	// only complain once, and avoid recursion.
+	// 只抱怨一次，并避免递归。
 	if checked == nil {
 		checked = map[reflect.Type]bool{}
 	}
@@ -112,13 +110,8 @@ func checkType(t reflect.Type) {
 	}
 }
 
-//
-// warn if the value contains non-default values,
-// as it would if one sent an RPC but the reply
-// struct was already modified. if the RPC reply
-// contains default values, GOB won't overwrite
-// the non-default value.
-//
+// 如果值包含非默认值，则发出警告，就像发送 RPC 但回复结构体已被修改一样。
+// 如果 RPC 回复包含默认值，GOB 不会覆盖非默认值。
 func checkDefault(value interface{}) {
 	if value == nil {
 		return
@@ -163,9 +156,7 @@ func checkDefault1(value reflect.Value, depth int, name string) {
 				if what == "" {
 					what = t.Name()
 				}
-				// this warning typically arises if code re-uses the same RPC reply
-				// variable for multiple RPC calls, or if code restores persisted
-				// state into variable that already have non-default values.
+				// 这个警告通常发生在代码重用了同一个RPC回复变量进行多次RPC调用，或者代码将持久化状态恢复到已经具有非默认值的变量中。
 				fmt.Printf("labgob warning: Decoding into a non-default variable/field %v may not work\n",
 					what)
 			}

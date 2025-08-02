@@ -1,52 +1,42 @@
 package labrpc
 
 //
-// channel-based RPC, for 824 labs.
+// 基于通道的 RPC，用于 824 实验室。
 //
-// simulates a network that can lose requests, lose replies,
-// delay messages, and entirely disconnect particular hosts.
+// 模拟一个可能丢失请求、丢失回复、延迟消息以及完全断开特定主机连接的网络。
 //
-// we will use the original labrpc.go to test your code for grading.
-// so, while you can modify this code to help you debug, please
-// test against the original before submitting.
+// 我们将使用原始的 labrpc.go 来测试你的代码以进行评分。
+// 因此，虽然你可以修改此代码来帮助调试，但在提交之前请务必对照原始代码进行测试。
 //
-// adapted from Go net/rpc/server.go.
+// 改编自 Go net/rpc/server.go。
 //
-// sends labgob-encoded values to ensure that RPCs
-// don't include references to program objects.
+// 发送 labgob 编码的值，以确保 RPC 不包含对程序对象的引用。
 //
-// net := MakeNetwork() -- holds network, clients, servers.
-// end := net.MakeEnd(endname) -- create a client end-point, to talk to one server.
-// net.AddServer(servername, server) -- adds a named server to network.
-// net.DeleteServer(servername) -- eliminate the named server.
-// net.Connect(endname, servername) -- connect a client to a server.
-// net.Enable(endname, enabled) -- enable/disable a client.
-// net.Reliable(bool) -- false means drop/delay messages
+// net := MakeNetwork() -- 包含网络、客户端、服务器。
+// end := net.MakeEnd(endname) -- 创建一个客户端端点，用于与一个服务器通信。
+// net.AddServer(servername, server) -- 将一个命名服务器添加到网络。
+// net.DeleteServer(servername) -- 删除命名服务器。
+// net.Connect(endname, servername) -- 连接客户端到服务器。
+// net.Enable(endname, enabled) -- 启用/禁用客户端。
+// net.Reliable(bool) -- false 表示丢弃/延迟消息
 //
-// end.Call("Raft.AppendEntries", &args, &reply) -- send an RPC, wait for reply.
-// the "Raft" is the name of the server struct to be called.
-// the "AppendEntries" is the name of the method to be called.
-// Call() returns true to indicate that the server executed the request
-// and the reply is valid.
-// Call() returns false if the network lost the request or reply
-// or the server is down.
-// It is OK to have multiple Call()s in progress at the same time on the
-// same ClientEnd.
-// Concurrent calls to Call() may be delivered to the server out of order,
-// since the network may re-order messages.
-// Call() is guaranteed to return (perhaps after a delay) *except* if the
-// handler function on the server side does not return.
-// the server RPC handler function must declare its args and reply arguments
-// as pointers, so that their types exactly match the types of the arguments
-// to Call().
+// end.Call("Raft.AppendEntries", &args, &reply) -- 发送一个 RPC，等待回复。
+// "Raft" 是要调用的服务器结构体的名称。
+// "AppendEntries" 是要调用的方法的名称。
+// Call() 返回 true 表示服务器执行了请求并且回复有效。
+// Call() 返回 false 如果网络丢失了请求或回复，或者服务器已宕机。
+// 同一个 ClientEnd 上可以同时有多个 Call() 在进行中。
+// 对 Call() 的并发调用可能会乱序传递到服务器，因为网络可能会重新排序消息。
+// Call() 保证会返回（可能在延迟后），除非服务器端的处理函数没有返回。
+// 服务器 RPC 处理函数必须将其 args 和 reply 参数声明为指针，以便它们的类型与 Call() 的参数类型完全匹配。
 //
 // srv := MakeServer()
-// srv.AddService(svc) -- a server can have multiple services, e.g. Raft and k/v
-//   pass srv to net.AddServer()
+// srv.AddService(svc) -- 一个服务器可以有多个服务，例如 Raft 和 k/v
+//   将 srv 传递给 net.AddServer()
 //
-// svc := MakeService(receiverObject) -- obj's methods will handle RPCs
-//   much like Go's rpcs.Register()
-//   pass svc to srv.AddService()
+// svc := MakeService(receiverObject) -- 对象的 methods 将处理 RPC
+//   很像 Go 的 rpcs.Register()
+//   将 svc 传递给 srv.AddService()
 //
 
 import "6.824/labgob"
@@ -60,8 +50,8 @@ import "time"
 import "sync/atomic"
 
 type reqMsg struct {
-	endname  interface{} // name of sending ClientEnd
-	svcMeth  string      // e.g. "Raft.AppendEntries"
+	endname  interface{} // 发送 ClientEnd 的名称
+	svcMeth  string      // 例如 "Raft.AppendEntries"
 	argsType reflect.Type
 	args     []byte
 	replyCh  chan replyMsg
@@ -73,14 +63,13 @@ type replyMsg struct {
 }
 
 type ClientEnd struct {
-	endname interface{}   // this end-point's name
-	ch      chan reqMsg   // copy of Network.endCh
-	done    chan struct{} // closed when Network is cleaned up
+	endname interface{}   // 此端点的名称
+	ch      chan reqMsg   // Network.endCh 的副本
+	done    chan struct{} // 当 Network 被清理时关闭
 }
 
-// send an RPC, wait for the reply.
-// the return value indicates success; false means that
-// no reply was received from the server.
+// 发送一个 RPC，等待回复。
+// 返回值表示成功；false 表示没有收到服务器的回复。
 func (e *ClientEnd) Call(svcMeth string, args interface{}, reply interface{}) bool {
 	req := reqMsg{}
 	req.endname = e.endname
@@ -96,18 +85,18 @@ func (e *ClientEnd) Call(svcMeth string, args interface{}, reply interface{}) bo
 	req.args = qb.Bytes()
 
 	//
-	// send the request.
+	// 发送请求。
 	//
 	select {
 	case e.ch <- req:
-		// the request has been sent.
+		// 请求已发送。
 	case <-e.done:
-		// entire Network has been destroyed.
+		// 整个网络已被销毁。
 		return false
 	}
 
 	//
-	// wait for the reply.
+	// 等待回复。
 	//
 	rep := <-req.replyCh
 	if rep.ok {
@@ -125,16 +114,16 @@ func (e *ClientEnd) Call(svcMeth string, args interface{}, reply interface{}) bo
 type Network struct {
 	mu             sync.Mutex
 	reliable       bool
-	longDelays     bool                        // pause a long time on send on disabled connection
-	longReordering bool                        // sometimes delay replies a long time
-	ends           map[interface{}]*ClientEnd  // ends, by name
-	enabled        map[interface{}]bool        // by end name
-	servers        map[interface{}]*Server     // servers, by name
+	longDelays     bool                        // 在禁用连接上发送时暂停很长时间
+	longReordering bool                        // 有时会长时间延迟回复
+	ends           map[interface{}]*ClientEnd  // 端点，按名称
+	enabled        map[interface{}]bool        // 按端点名称
+	servers        map[interface{}]*Server     // 服务器，按名称
 	connections    map[interface{}]interface{} // endname -> servername
 	endCh          chan reqMsg
-	done           chan struct{} // closed when Network is cleaned up
-	count          int32         // total RPC count, for statistics
-	bytes          int64         // total bytes send, for statistics
+	done           chan struct{} // 当 Network 被清理时关闭
+	count          int32         // 总 RPC 计数，用于统计
+	bytes          int64         // 总发送字节数，用于统计
 }
 
 func MakeNetwork() *Network {
@@ -147,7 +136,7 @@ func MakeNetwork() *Network {
 	rn.endCh = make(chan reqMsg)
 	rn.done = make(chan struct{})
 
-	// single goroutine to handle all ClientEnd.Call()s
+	// 单个 goroutine 处理所有 ClientEnd.Call()
 	go func() {
 		for {
 			select {
@@ -220,30 +209,27 @@ func (rn *Network) processReq(req reqMsg) {
 
 	if enabled && servername != nil && server != nil {
 		if reliable == false {
-			// short delay
+			// 短延迟
 			ms := (rand.Int() % 27)
 			time.Sleep(time.Duration(ms) * time.Millisecond)
 		}
 
 		if reliable == false && (rand.Int()%1000) < 100 {
-			// drop the request, return as if timeout
+			// 丢弃请求，返回如同超时
 			req.replyCh <- replyMsg{false, nil}
 			return
 		}
 
-		// execute the request (call the RPC handler).
-		// in a separate thread so that we can periodically check
-		// if the server has been killed and the RPC should get a
-		// failure reply.
+		// 执行请求（调用 RPC 处理程序）。
+		// 在一个单独的线程中，以便我们可以定期检查服务器是否已被杀死，以及 RPC 是否应收到失败回复。
 		ech := make(chan replyMsg)
 		go func() {
 			r := server.dispatch(req)
 			ech <- r
 		}()
 
-		// wait for handler to return,
-		// but stop waiting if DeleteServer() has been called,
-		// and return an error.
+		// 等待处理程序返回，
+		// 但如果 DeleteServer() 已被调用，则停止等待，并返回错误。
 		var reply replyMsg
 		replyOK := false
 		serverDead := false
@@ -255,32 +241,27 @@ func (rn *Network) processReq(req reqMsg) {
 				serverDead = rn.isServerDead(req.endname, servername, server)
 				if serverDead {
 					go func() {
-						<-ech // drain channel to let the goroutine created earlier terminate
+						<-ech // 排空通道以让之前创建的 goroutine 终止
 					}()
 				}
 			}
 		}
 
-		// do not reply if DeleteServer() has been called, i.e.
-		// the server has been killed. this is needed to avoid
-		// situation in which a client gets a positive reply
-		// to an Append, but the server persisted the update
-		// into the old Persister. config.go is careful to call
-		// DeleteServer() before superseding the Persister.
+		// 如果 DeleteServer() 已被调用，即服务器已被杀死，则不回复。
+		// 这是为了避免客户端收到 Append 的肯定回复，但服务器将更新持久化到旧的 Persister 中的情况。
+		// config.go 在取代 Persister 之前会小心地调用 DeleteServer()。
 		serverDead = rn.isServerDead(req.endname, servername, server)
 
 		if replyOK == false || serverDead == true {
-			// server was killed while we were waiting; return error.
+			// 服务器在我们等待时被杀死；返回错误。
 			req.replyCh <- replyMsg{false, nil}
 		} else if reliable == false && (rand.Int()%1000) < 100 {
-			// drop the reply, return as if timeout
+			// 丢弃回复，返回如同超时
 			req.replyCh <- replyMsg{false, nil}
 		} else if longreordering == true && rand.Intn(900) < 600 {
-			// delay the response for a while
+			// 延迟响应一段时间
 			ms := 200 + rand.Intn(1+rand.Intn(2000))
-			// Russ points out that this timer arrangement will decrease
-			// the number of goroutines, so that the race
-			// detector is less likely to get upset.
+			// Russ 指出，这种定时器安排会减少 goroutine 的数量，因此竞争检测器不太可能感到不安。
 			time.AfterFunc(time.Duration(ms)*time.Millisecond, func() {
 				atomic.AddInt64(&rn.bytes, int64(len(reply.reply)))
 				req.replyCh <- reply
@@ -290,15 +271,13 @@ func (rn *Network) processReq(req reqMsg) {
 			req.replyCh <- reply
 		}
 	} else {
-		// simulate no reply and eventual timeout.
+		// 模拟无回复和最终超时。
 		ms := 0
 		if rn.longDelays {
-			// let Raft tests check that leader doesn't send
-			// RPCs synchronously.
+			// 让 Raft 测试检查领导者是否不同步发送 RPC。
 			ms = (rand.Int() % 7000)
 		} else {
-			// many kv tests require the client to try each
-			// server in fairly rapid succession.
+			// 许多 kv 测试要求客户端相当快速地依次尝试每个服务器。
 			ms = (rand.Int() % 100)
 		}
 		time.AfterFunc(time.Duration(ms)*time.Millisecond, func() {
@@ -308,8 +287,8 @@ func (rn *Network) processReq(req reqMsg) {
 
 }
 
-// create a client end-point.
-// start the thread that listens and delivers.
+// 创建一个客户端端点。
+// 启动监听和传递的线程。
 func (rn *Network) MakeEnd(endname interface{}) *ClientEnd {
 	rn.mu.Lock()
 	defer rn.mu.Unlock()
@@ -343,8 +322,8 @@ func (rn *Network) DeleteServer(servername interface{}) {
 	rn.servers[servername] = nil
 }
 
-// connect a ClientEnd to a server.
-// a ClientEnd can only be connected once in its lifetime.
+// 将 ClientEnd 连接到服务器。
+// ClientEnd 在其生命周期内只能连接一次。
 func (rn *Network) Connect(endname interface{}, servername interface{}) {
 	rn.mu.Lock()
 	defer rn.mu.Unlock()
@@ -352,7 +331,7 @@ func (rn *Network) Connect(endname interface{}, servername interface{}) {
 	rn.connections[endname] = servername
 }
 
-// enable/disable a ClientEnd.
+// 启用/禁用 ClientEnd。
 func (rn *Network) Enable(endname interface{}, enabled bool) {
 	rn.mu.Lock()
 	defer rn.mu.Unlock()
@@ -360,7 +339,7 @@ func (rn *Network) Enable(endname interface{}, enabled bool) {
 	rn.enabled[endname] = enabled
 }
 
-// get a server's count of incoming RPCs.
+// 获取服务器的传入 RPC 计数。
 func (rn *Network) GetCount(servername interface{}) int {
 	rn.mu.Lock()
 	defer rn.mu.Unlock()
@@ -379,15 +358,12 @@ func (rn *Network) GetTotalBytes() int64 {
 	return x
 }
 
-//
-// a server is a collection of services, all sharing
-// the same rpc dispatcher. so that e.g. both a Raft
-// and a k/v server can listen to the same rpc endpoint.
-//
+// 服务器是服务的集合，所有服务共享相同的 rpc 调度器。
+// 因此，例如 Raft 和 k/v 服务器都可以监听同一个 rpc 端点。
 type Server struct {
 	mu       sync.Mutex
 	services map[string]*Service
-	count    int // incoming RPCs
+	count    int // 传入 RPC
 }
 
 func MakeServer() *Server {
@@ -407,7 +383,7 @@ func (rs *Server) dispatch(req reqMsg) replyMsg {
 
 	rs.count += 1
 
-	// split Raft.AppendEntries into service and method
+	// 将 Raft.AppendEntries 分割成服务和方法
 	dot := strings.LastIndex(req.svcMeth, ".")
 	serviceName := req.svcMeth[:dot]
 	methodName := req.svcMeth[dot+1:]
@@ -435,8 +411,8 @@ func (rs *Server) GetCount() int {
 	return rs.count
 }
 
-// an object with methods that can be called via RPC.
-// a single server may have more than one Service.
+// 一个对象，其方法可以通过 RPC 调用。
+// 一个服务器可以有多个 Service。
 type Service struct {
 	name    string
 	rcvr    reflect.Value
@@ -459,15 +435,15 @@ func MakeService(rcvr interface{}) *Service {
 		//fmt.Printf("%v pp %v ni %v 1k %v 2k %v no %v\n",
 		//	mname, method.PkgPath, mtype.NumIn(), mtype.In(1).Kind(), mtype.In(2).Kind(), mtype.NumOut())
 
-		if method.PkgPath != "" || // capitalized?
+		if method.PkgPath != "" || // 大写？
 			mtype.NumIn() != 3 ||
 			//mtype.In(1).Kind() != reflect.Ptr ||
 			mtype.In(2).Kind() != reflect.Ptr ||
 			mtype.NumOut() != 0 {
-			// the method is not suitable for a handler
+			// 该方法不适合作为处理程序
 			//fmt.Printf("bad method: %v\n", mname)
 		} else {
-			// the method looks like a handler
+			// 该方法看起来像一个处理程序
 			svc.methods[mname] = method
 		}
 	}
@@ -477,25 +453,25 @@ func MakeService(rcvr interface{}) *Service {
 
 func (svc *Service) dispatch(methname string, req reqMsg) replyMsg {
 	if method, ok := svc.methods[methname]; ok {
-		// prepare space into which to read the argument.
-		// the Value's type will be a pointer to req.argsType.
+		// 准备空间以读取参数。
+		// Value 的类型将是指向 req.argsType 的指针。
 		args := reflect.New(req.argsType)
 
-		// decode the argument.
+		// 解码参数。
 		ab := bytes.NewBuffer(req.args)
 		ad := labgob.NewDecoder(ab)
 		ad.Decode(args.Interface())
 
-		// allocate space for the reply.
+		// 为回复分配空间。
 		replyType := method.Type.In(2)
 		replyType = replyType.Elem()
 		replyv := reflect.New(replyType)
 
-		// call the method.
+		// 调用方法。
 		function := method.Func
 		function.Call([]reflect.Value{svc.rcvr, args.Elem(), replyv})
 
-		// encode the reply.
+		// 编码回复。
 		rb := new(bytes.Buffer)
 		re := labgob.NewEncoder(rb)
 		re.EncodeValue(replyv)

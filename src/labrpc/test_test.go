@@ -41,12 +41,12 @@ func (js *JunkServer) Handler3(args int, reply *int) {
 	*reply = -args
 }
 
-// args is a pointer
+// args 是一个指针
 func (js *JunkServer) Handler4(args *JunkArgs, reply *JunkReply) {
 	reply.X = "pointer"
 }
 
-// args is a not pointer
+// args 不是一个指针
 func (js *JunkServer) Handler5(args JunkArgs, reply *JunkReply) {
 	reply.X = "no pointer"
 }
@@ -122,7 +122,7 @@ func TestTypes(t *testing.T) {
 	{
 		var args JunkArgs
 		var reply JunkReply
-		// args must match type (pointer or not) of handler.
+		// args 必须与处理程序的类型（指针或非指针）匹配。
 		e.Call("JunkServer.Handler4", &args, &reply)
 		if reply.X != "pointer" {
 			t.Fatalf("wrong reply from Handler4")
@@ -132,7 +132,7 @@ func TestTypes(t *testing.T) {
 	{
 		var args JunkArgs
 		var reply JunkReply
-		// args must match type (pointer or not) of handler.
+		// args 必须与处理程序的类型（指针或非指针）匹配。
 		e.Call("JunkServer.Handler5", args, &reply)
 		if reply.X != "no pointer" {
 			t.Fatalf("wrong reply from Handler5")
@@ -140,9 +140,7 @@ func TestTypes(t *testing.T) {
 	}
 }
 
-//
-// does net.Enable(endname, false) really disconnect a client?
-//
+// net.Enable(endname, false) 是否真的断开客户端连接？
 func TestDisconnect(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -179,9 +177,7 @@ func TestDisconnect(t *testing.T) {
 	}
 }
 
-//
-// test net.GetCount()
-//
+// 测试 net.GetCount()
 func TestCounts(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -215,9 +211,7 @@ func TestCounts(t *testing.T) {
 	}
 }
 
-//
-// test net.GetTotalBytes()
-//
+// 测试 net.GetTotalBytes()
 func TestBytes(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -269,9 +263,7 @@ func TestBytes(t *testing.T) {
 	}
 }
 
-//
-// test RPCs from concurrent ClientEnds
-//
+// 测试来自并发 ClientEnd 的 RPC
 func TestConcurrentMany(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -327,9 +319,7 @@ func TestConcurrentMany(t *testing.T) {
 	}
 }
 
-//
-// test unreliable
-//
+// 测试不可靠
 func TestUnreliable(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -380,9 +370,7 @@ func TestUnreliable(t *testing.T) {
 	}
 }
 
-//
-// test concurrent RPCs from a single ClientEnd
-//
+// 测试来自单个 ClientEnd 的并发 RPC
 func TestConcurrentOne(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -441,10 +429,7 @@ func TestConcurrentOne(t *testing.T) {
 	}
 }
 
-//
-// regression: an RPC that's delayed during Enabled=false
-// should not delay subsequent RPCs (e.g. after Enabled=true).
-//
+// 回归测试：在 Enabled=false 期间延迟的 RPC 不应延迟后续的 RPC（例如，在 Enabled=true 之后）。
 func TestRegression1(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 
@@ -461,8 +446,8 @@ func TestRegression1(t *testing.T) {
 	e := rn.MakeEnd("c")
 	rn.Connect("c", 1000)
 
-	// start some RPCs while the ClientEnd is disabled.
-	// they'll be delayed.
+	// 在 ClientEnd 禁用时启动一些 RPC。
+	// 它们将被延迟。
 	rn.Enable("c", false)
 	ch := make(chan bool)
 	nrpcs := 20
@@ -473,7 +458,7 @@ func TestRegression1(t *testing.T) {
 
 			arg := 100 + i
 			reply := ""
-			// this call ought to return false.
+			// 此调用应该返回 false。
 			e.Call("JunkServer.Handler2", arg, &reply)
 			ok = true
 		}(ii)
@@ -481,7 +466,7 @@ func TestRegression1(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	// now enable the ClientEnd and check that an RPC completes quickly.
+	// 现在启用 ClientEnd 并检查 RPC 是否快速完成。
 	t0 := time.Now()
 	rn.Enable("c", true)
 	{
@@ -515,11 +500,7 @@ func TestRegression1(t *testing.T) {
 	}
 }
 
-//
-// if an RPC is stuck in a server, and the server
-// is killed with DeleteServer(), does the RPC
-// get un-stuck?
-//
+// 如果一个 RPC 卡在服务器中，并且服务器被 DeleteServer() 杀死，RPC 是否会解除阻塞？
 func TestKilled(t *testing.T) {
 	runtime.GOMAXPROCS(4)
 

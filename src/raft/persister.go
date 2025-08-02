@@ -1,12 +1,10 @@
 package raft
 
 //
-// support for Raft and kvraft to save persistent
-// Raft state (log &c) and k/v server snapshots.
+// 支持 Raft 和 kvraft 保存持久化的Raft 状态（日志等）和 k/v 服务器快照。
 //
-// we will use the original persister.go to test your code for grading.
-// so, while you can modify this code to help you debug, please
-// test with the original before submitting.
+// 我们将使用原始的 persister.go 来测试你的代码以进行评分。
+// 因此，尽管你可以修改此代码来帮助调试，但请在提交前使用原始代码进行测试。
 //
 
 import "sync"
@@ -54,8 +52,7 @@ func (ps *Persister) RaftStateSize() int {
 	return len(ps.raftstate)
 }
 
-// Save both Raft state and K/V snapshot as a single atomic action,
-// to help avoid them getting out of sync.
+// 将 Raft 状态和 K/V 快照作为一个单一原子操作保存，以帮助避免它们不同步。
 func (ps *Persister) SaveStateAndSnapshot(state []byte, snapshot []byte) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
