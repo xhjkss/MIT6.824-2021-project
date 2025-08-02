@@ -15,6 +15,8 @@ package raft
 //
 
 import (
+	"6.824/labgob"
+	"bytes"
 	"math/rand"
 	//	"bytes"
 	"sync"
@@ -105,15 +107,17 @@ func (rf *Raft) GetState() (int, bool) {
 
 // 将 Raft 的持久化状态保存到稳定存储中，以便在崩溃和重启后可以检索。
 // 参见论文的图 2 了解应该持久化的内容描述。
+// TODO:使用时需要锁定 Raft 实例以保护共享状态。
 func (rf *Raft) persist() {
 	// 你的代码在这里 (2C)。
-	// 示例：
-	// w := new(bytes.Buffer)
-	// e := labgob.NewEncoder(w)
-	// e.Encode(rf.xxx)
-	// e.Encode(rf.yyy)
-	// data := w.Bytes()
-	// rf.persister.SaveRaftState(data)
+	DPrintf("[%d] persist currentTerm=%d, votedFor=%d, log=%v", rf.me, rf.currentTerm, rf.votedFor, rf.log)
+	buffer := new(bytes.Buffer)
+	encoder := labgob.NewEncoder(buffer)
+	encoder.Encode(rf.currentTerm)
+	encoder.Encode(rf.votedFor)
+	encoder.Encode(rf.log)
+	data := buffer.Bytes()
+	rf.persister.SaveRaftState(data)
 }
 
 // 恢复之前持久化的状态。
@@ -122,18 +126,14 @@ func (rf *Raft) readPersist(data []byte) {
 		return
 	}
 	// 你的代码在这里 (2C)。
-	// 示例：
-	// r := bytes.NewBuffer(data)
-	// d := labgob.NewDecoder(r)
-	// var xxx
-	// var yyy
-	// if d.Decode(&xxx) != nil ||
-	//    d.Decode(&yyy) != nil {
-	//   error...
-	// } else {
-	//   rf.xxx = xxx
-	//   rf.yyy = yyy
-	// }
+	DPrintf("[%d] readPersist", rf.me)
+	buffer := bytes.NewBuffer(data)
+	decoder := labgob.NewDecoder(buffer)
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+	decoder.Decode(&rf.currentTerm)
+	decoder.Decode(&rf.votedFor)
+	decoder.Decode(&rf.log)
 }
 
 // 服务想要切换到快照。只有当 Raft 自从在 applyCh 上通信快照以来没有更新的信息时才这样做。
@@ -192,6 +192,8 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	// 如果请求的任期大于当前任期，则更新任期并转为跟随者
 	if args.Term > rf.currentTerm {
 		rf.becomeFollower(args.Term)
+		// 持久化 Raft 状态，保存新的任期。
+		rf.persist()
 	}
 
 	// 获取当前节点的最后一个日志条目索引和任期
@@ -209,9 +211,12 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 		rf.votedFor = args.CandidateId
 		// TODO:成功投票给候选人后，需要重置选举超时时间。
 		rf.electionResetTime = time.Now()
+		// 持久化 Raft 状态，保存新的投票状态。
+		rf.persist()
 	} else {
 		reply.VoteGranted = false
 	}
+	// 设置回复的任期
 	reply.Term = rf.currentTerm
 	DPrintf("[%d] RequestVote: %+v, %+v\n", rf.me, args, reply)
 }
@@ -281,6 +286,8 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	// TODO:如果请求的任期大于当前节点的任期，则说明发起请求的领导者比当前节点的任期更新，当前节点需要变为追随者。
 	if args.Term > rf.currentTerm {
 		rf.becomeFollower(args.Term)
+		// 持久化 Raft 状态，保存新的任期。
+		rf.persist()
 	}
 
 	// TODO:
@@ -289,6 +296,7 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	//   2.1 当前节点可能是 Follower 状态，说明在之前的 RPC 中变为追随者状态，在本次请求中无需变更状态。
 	//   2.2 当前节点可能是 Candidate 状态，且投票给了自己，由于新的 Leader 已经发起了 AppendEntries RPC 请求，说明当前节点的选举失败了，需要变为追随者状态。
 	if rf.state != Follower {
+		// TODO:执行到这里时，任期已经更新为 args.Term，无需再持久化 Raft 状态。
 		rf.becomeFollower(args.Term)
 	}
 	// TODO:执行到这里时，说明当前节点是跟随者状态。
@@ -331,6 +339,8 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 			//		2.将领导者发送的新日志条目（args.Entries[newEntriesIndex:]）附加到保留的日志后面
 			//		3.用这个新组合替换当前节点的整个日志
 			rf.log = append(rf.log[:logInsertIndex], args.Entries[newEntriesIndex:]...)
+			// 持久化 Raft 状态，保存新的日志条目。
+			rf.persist()
 		}
 
 		// 设置提交索引。
@@ -403,6 +413,8 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	rf.log = append(rf.log, LogEntry{command, rf.currentTerm})
 	index = len(rf.log) - 1
 	term = rf.currentTerm
+	// 持久化 Raft 状态，保存新的日志条目。
+	rf.persist()
 
 	return index, term, isLeader
 }
@@ -458,6 +470,8 @@ func (rf *Raft) startElection() {
 	rf.votedFor = rf.me               // 投票给自己
 	rf.electionResetTime = time.Now() // 重置选举超时时间
 	receivedVoteCount := 1            // 计数已收到的投票，初始为 1（自己）
+	// 持久化 Raft 状态，保存新的任期和投票状态。
+	rf.persist()
 
 	// 保存当前任期快照
 	savedCurrentTerm := rf.currentTerm
@@ -488,6 +502,8 @@ func (rf *Raft) startElection() {
 						rf.becomeFollower(reply.Term)
 						// 选举失败后，重置选举超时时间
 						rf.electionResetTime = time.Now()
+						// 持久化 Raft 状态，保存新的任期。
+						rf.persist()
 						return
 					} else if reply.VoteGranted {
 						// TODO:这里可以使用原子类增加已收到的投票计数，防止多线程发生竞争。但由于在该线程中使用了 rf.mu.Lock() 锁定了 Raft 实例，所以这里可以直接使用普通的计数器。
@@ -596,6 +612,8 @@ func (rf *Raft) leaderSendAppendEntries() {
 						// 发现有其他节点的任期比当前节点的任期更新，当前节点需要变为追随者状态，并重置选举超时时间。
 						rf.becomeFollower(reply.Term)
 						rf.electionResetTime = time.Now()
+						// 持久化 Raft 状态，保存新的任期。
+						rf.persist()
 						return
 					} else if rf.state == Leader && savedCurrentTerm == reply.Term { // TODO:注意这里需要检查当前节点的状态是否仍然是 Leader，并且回复的任期与发送时的任期相同，即需要与 savedCurrentTerm 发送时的快照比较，而不是与 rf.currentTerm 比较。
 						// 更新 nextIndex 和 matchIndex 逻辑
