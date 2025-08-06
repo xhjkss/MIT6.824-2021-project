@@ -176,8 +176,10 @@ const SnapShotInterval = 10
 func (cfg *config) applierSnap(i int, applyCh chan ApplyMsg) {
 	lastApplied := 0
 	for m := range applyCh {
+		//DPrintf("server [%v] applyCh receive m=%+v\n", i, m)
 		if m.SnapshotValid {
-			//DPrintf("安装快照 %v %v\n", m.SnapshotIndex, lastApplied)
+			//DPrintf("Installsnapshot %v %v\n", m.SnapshotIndex, lastApplied)
+			DPrintf("server [%v] Installsnapshot %v\n", i, m)
 			cfg.mu.Lock()
 			if cfg.rafts[i].CondInstallSnapshot(m.SnapshotTerm,
 				m.SnapshotIndex, m.Snapshot) {
@@ -193,7 +195,8 @@ func (cfg *config) applierSnap(i int, applyCh chan ApplyMsg) {
 			}
 			cfg.mu.Unlock()
 		} else if m.CommandValid && m.CommandIndex > lastApplied {
-			//DPrintf("应用 %v 最后应用 %v\n", m.CommandIndex, lastApplied)
+			//DPrintf("apply %v lastApplied %v\n", m.CommandIndex, lastApplied)
+			DPrintf("server [%v] apply %v lastApplied %v\n", i, m.CommandIndex, lastApplied)
 			cfg.mu.Lock()
 			err_msg, prevok := cfg.checkLogs(i, m)
 			cfg.mu.Unlock()
@@ -290,7 +293,7 @@ func (cfg *config) cleanup() {
 
 // 将服务器 i 连接到网络。
 func (cfg *config) connect(i int) {
-	// fmt.Printf("connect(%d)\n", i)
+	fmt.Printf("connect(%d)\n", i)
 
 	cfg.connected[i] = true
 
@@ -313,7 +316,7 @@ func (cfg *config) connect(i int) {
 
 // 将服务器 i 从网络断开。
 func (cfg *config) disconnect(i int) {
-	// fmt.Printf("disconnect(%d)\n", i)
+	fmt.Printf("disconnect(%d)\n", i)
 
 	cfg.connected[i] = false
 
