@@ -59,7 +59,9 @@ const (
 	Leader
 )
 
-const SnapshotChunkSize = 4 // 快照分块大小
+const SnapshotChunkSize = 1024 // 快照分块大小
+
+const HeartbeatInterval = 50 * time.Millisecond // 心跳间隔时间
 
 // 实现单个 Raft 节点的 Go 对象。
 type Raft struct {
@@ -103,6 +105,12 @@ type Raft struct {
 
 	// 用于 Follower 重定向客户端的状态
 	leaderId int // 当前 Leader 的 ID，用于 Follower 重定向客户端
+
+	// TODO:
+	// 		Timer：一次性定时器，到达指定时间后只触发一次。常用于延时操作或超时控制。只会触发一次。
+	//		Ticker：周期性定时器，每隔指定时间间隔都会触发一次。常用于定时任务或周期性事件。会持续周期性触发，直到被停止。
+	heartbeatTimer *time.Timer   // 用于 Leader 发送心跳的定时器切片
+	startCommandCh chan struct{} // 调用 Start() 方法时，通知心跳协程立即发送心跳
 }
 
 // 返回当前任期以及该服务器是否认为自己是领导者。
@@ -165,6 +173,16 @@ func (rf *Raft) readPersist(data []byte) {
 	decoder.Decode(&rf.lastApplied)
 }
 
+// RaftStateSize 返回 Raft 状态的大小，暴露相关方法给 server 类使用。
+func (rf *Raft) RaftStateSize() int {
+	return rf.persister.RaftStateSize()
+}
+
+// ReadSnapshot 返回 Raft 的快照数据，暴露相关方法给 server 类使用。
+func (rf *Raft) ReadSnapshot() []byte {
+	return rf.persister.ReadSnapshot()
+}
+
 // 服务想要切换到快照。只有当 Raft 自从在 applyCh 上通信快照以来没有更新的信息时才这样做。
 func (rf *Raft) CondInstallSnapshot(lastIncludedTerm int, lastIncludedIndex int, snapshot []byte) bool {
 
@@ -189,42 +207,30 @@ func (rf *Raft) CondInstallSnapshot(lastIncludedTerm int, lastIncludedIndex int,
 		return false
 	} else if lastIncludedIndex < lastLogIndex {
 		// 执行到这里时，说明请求的快照索引在当前节点的日志范围内，需要根据情况截断日志。
-		// 更新快照索引和任期
-		rf.lastIncludedIndex = lastIncludedIndex
-		rf.lastIncludedTerm = lastIncludedTerm
-		// 持久化 Raft 状态，保存新的快照索引和任期。
-		rf.persist()
-		// 更新提交索引和应用索引
-		rf.commitIndex = lastIncludedIndex
-		rf.lastApplied = lastIncludedIndex
-		// 获取当前节点的在截断点处的日志条目的任期
-		term, _ := rf.logTerm(lastIncludedTerm)
 		// 如果阶段点处的日志任期不匹配，则清空日志切片，安装请求中的快照。
-		if term != lastIncludedTerm {
+		if rf.logTermWithoutCheck(lastIncludedTerm) != lastIncludedTerm {
 			rf.clearSnapshotAndLogSlice()
-			rf.persist()
-			rf.persister.SaveStateAndSnapshot(rf.persister.ReadRaftState(), snapshot)
 		} else {
 			// 如果阶段点处的日志任期匹配，则截断日志到阶段点处，并安装请求中的快照。
 			entries := rf.log[rf.logIndex2sliceIndex(lastIncludedIndex+1):]
 			rf.clearLogSlice()
 			rf.log = append(rf.log, entries...)
-			rf.persist()
-			rf.persister.SaveStateAndSnapshot(rf.persister.ReadRaftState(), snapshot)
 		}
 	} else {
-		// 无脑安装快照
+		// 执行到这里时，说明请求的快照索引在当前节点的日志范围之外，直接清空日志切片并安装请求中的快照。
 		rf.clearSnapshotAndLogSlice()
-		// 更新快照索引和任期
-		rf.lastIncludedIndex = lastIncludedIndex
-		rf.lastIncludedTerm = lastIncludedTerm
-		// 持久化 Raft 状态，保存新的快照索引和任期。
-		rf.persist()
-		// 更新提交索引和应用索引
-		rf.commitIndex = lastIncludedIndex
-		rf.lastApplied = lastIncludedIndex
-		rf.persister.SaveStateAndSnapshot(rf.persister.ReadRaftState(), snapshot)
 	}
+
+	// 更新快照索引和任期
+	rf.lastIncludedIndex = lastIncludedIndex
+	rf.lastIncludedTerm = lastIncludedTerm
+	// 更新提交索引和应用索引
+	rf.commitIndex = lastIncludedIndex
+	rf.lastApplied = lastIncludedIndex
+	// 持久化 Raft 状态。
+	rf.persist()
+	// 安装快照
+	rf.persister.SaveStateAndSnapshot(rf.persister.ReadRaftState(), snapshot)
 	DPrintf("[%d] CondInstallSnapshot reply: success, rf.lastIncludedIndex: %d, rf.lastIncludedTerm: %d, rf.logSliceLength: %d", rf.me, rf.lastIncludedIndex, rf.lastIncludedTerm, len(rf.log)-1)
 	return true
 }
@@ -298,7 +304,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	if args.Term < rf.currentTerm {
 		reply.Term = rf.currentTerm
 		reply.VoteGranted = false
-		DPrintf("[%d] RequestVote: reply: %+v", rf.me, reply)
+		DPrintf("[%d] RequestVote reply: %+v", rf.me, reply)
 		return
 	}
 
@@ -331,7 +337,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 	}
 	// 设置回复的任期
 	reply.Term = rf.currentTerm
-	DPrintf("[%d] RequestVote: reply: %+v", rf.me, reply)
+	DPrintf("[%d] RequestVote reply: %+v", rf.me, reply)
 }
 
 // 向服务器发送 RequestVote RPC 的示例代码。
@@ -353,6 +359,7 @@ func (rf *Raft) RequestVote(args *RequestVoteArgs, reply *RequestVoteReply) {
 //
 // 如果你在使 RPC 工作时遇到问题，请检查你是否已经将通过 RPC 传递的结构中的所有字段名大写，并且调用者传递回复结构的地址 &，而不是结构本身。
 func (rf *Raft) sendRequestVote(server int, args *RequestVoteArgs, reply *RequestVoteReply) bool {
+	DPrintf("[%d] send RequestVote to [%d], args: %+v", rf.me, server, args)
 	ok := rf.peers[server].Call("Raft.RequestVote", args, reply)
 	return ok
 }
@@ -395,7 +402,7 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 		// 如果请求的任期小于当前任期，则拒绝 AppendEntries 请求
 		reply.Term = rf.currentTerm
 		reply.Success = false
-		DPrintf("[%d] AppendEntries: reply: %+v", rf.me, reply)
+		DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
 		return
 	}
 
@@ -426,103 +433,19 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 	// 获取当前节点的最后一个日志条目索引
 	lastLogIndex := rf.lastLogIndex()
 
-	// 如果 args.PrevLogIndex == 0，说明这是第一次 AppendEntries RPC 请求，当前节点无脑接受请求的日志条目。
-	if args.PrevLogIndex == 0 {
-		// args.PrevLogIndex 处日志匹配，接受请求的日志条目
-		reply.Success = true
-		// 找到一个插入点 - 在现有日志（从PrevLogIndex + 1开始）和 RPC中发送的新条目之间存在任期不匹配的位置。
-		logInsertIndex := args.PrevLogIndex + 1
-		newEntriesIndex := 0
-		for {
-			if logInsertIndex >= rf.lastLogIndex()+1 || newEntriesIndex >= len(args.Entries) {
-				break
-			}
-			logInsertTerm, _ := rf.logTerm(logInsertIndex)
-			if logInsertTerm != args.Entries[newEntriesIndex].Term {
-				break
-			}
-			logInsertIndex++
-			newEntriesIndex++
-		}
-		// 在这个循环结束时：
-		// - logInsertIndex 指向日志的末尾，或者指向与来自领导者的条目任期不匹配的索引
-		// - newEntriesIndex 指向 Entries 的末尾，或者指向与对应日志条目任期不匹配的索引
-		if newEntriesIndex < len(args.Entries) {
-			// TODO:
-			// 	下方代码的作用如下:
-			//		1.从现有日志中保留 logInsertIndex 之前的所有条目（rf.log[:logInsertIndex]）
-			//		2.将领导者发送的新日志条目（args.Entries[newEntriesIndex:]）附加到保留的日志后面
-			//		3.用这个新组合替换当前节点的整个日志
-			rf.log = append(rf.log[:rf.logIndex2sliceIndex(logInsertIndex)], args.Entries[newEntriesIndex:]...)
-			// 持久化 Raft 状态，保存新的日志条目。
-			rf.persist()
-		}
-
-		// 设置提交索引。
-		if args.LeaderCommit > rf.commitIndex {
-			if args.LeaderCommit < rf.lastLogIndex() {
-				rf.commitIndex = args.LeaderCommit
-			} else {
-				rf.commitIndex = rf.lastLogIndex()
-			}
-			// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
-			rf.logCommitEventCh <- struct{}{}
-		}
-	} else if args.PrevLogIndex < rf.lastIncludedIndex {
-		// 如果 args.PrevLogIndex 小于当前节点的快照日志索引，则说明 args.PrevLogIndex 日志条目在快照之前，无法进行 args.PrevLogIndex 日志的任期对比。
-		reply.ConflictIndex = rf.lastIncludedIndex
-		reply.ConflictTerm = -1
-	} else if args.PrevLogIndex == rf.lastIncludedIndex {
-		// 如果 args.PrevLogIndex 等于当前节点的快照日志索引，说明 args.PrevLogIndex 日志条目在快照最后一个日志条目处，可以进行任期对比。
-		if args.PrevLogTerm != rf.lastIncludedTerm {
+	// args.PrevLogIndex 处的日志一致性检查和处理
+	if args.PrevLogIndex != 0 {
+		if args.PrevLogIndex < rf.lastIncludedIndex {
+			// 如果 args.PrevLogIndex 小于当前节点的快照日志索引，则说明 args.PrevLogIndex 日志条目在快照之前，无法进行 args.PrevLogIndex 日志的任期对比。
+			reply.ConflictIndex = rf.lastIncludedIndex
+			reply.ConflictTerm = -1
+		} else if args.PrevLogIndex == rf.lastIncludedIndex && args.PrevLogTerm != rf.lastIncludedTerm {
+			// 如果 args.PrevLogIndex 等于当前节点的快照日志索引，说明 args.PrevLogIndex 日志条目在快照最后一个日志条目处，可以进行任期对比。
 			// 如果 args.PrevLogIndex 处的日志条目任期与快照日志条目任期不匹配，且不能在本地范围内且在 rf.lastIncludedIndex 之前的日志中找到等于 args.PrevLogTerm 任期的日志条目，则只能将冲突点设置为 rf.lastIncludedIndex。
 			reply.ConflictIndex = rf.lastIncludedIndex
 			reply.ConflictTerm = rf.lastIncludedTerm
-		} else {
-			// args.PrevLogIndex 处日志匹配，接受请求的日志条目
-			reply.Success = true
-			// 找到一个插入点 - 在现有日志（从PrevLogIndex + 1开始）和 RPC中发送的新条目之间存在任期不匹配的位置。
-			logInsertIndex := args.PrevLogIndex + 1
-			newEntriesIndex := 0
-			for {
-				if logInsertIndex >= rf.lastLogIndex()+1 || newEntriesIndex >= len(args.Entries) {
-					break
-				}
-				logInsertTerm, _ := rf.logTerm(logInsertIndex)
-				if logInsertTerm != args.Entries[newEntriesIndex].Term {
-					break
-				}
-				logInsertIndex++
-				newEntriesIndex++
-			}
-			// 在这个循环结束时：
-			// - logInsertIndex 指向日志的末尾，或者指向与来自领导者的条目任期不匹配的索引
-			// - newEntriesIndex 指向 Entries 的末尾，或者指向与对应日志条目任期不匹配的索引
-			if newEntriesIndex < len(args.Entries) {
-				// TODO:
-				// 	下方代码的作用如下:
-				//		1.从现有日志中保留 logInsertIndex 之前的所有条目（rf.log[:logInsertIndex]）
-				//		2.将领导者发送的新日志条目（args.Entries[newEntriesIndex:]）附加到保留的日志后面
-				//		3.用这个新组合替换当前节点的整个日志
-				rf.log = append(rf.log[:rf.logIndex2sliceIndex(logInsertIndex)], args.Entries[newEntriesIndex:]...)
-				// 持久化 Raft 状态，保存新的日志条目。
-				rf.persist()
-			}
-
-			// 设置提交索引。
-			if args.LeaderCommit > rf.commitIndex {
-				if args.LeaderCommit < rf.lastLogIndex() {
-					rf.commitIndex = args.LeaderCommit
-				} else {
-					rf.commitIndex = rf.lastLogIndex()
-				}
-				// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
-				rf.logCommitEventCh <- struct{}{}
-			}
-		}
-	} else if args.PrevLogIndex <= lastLogIndex {
-		// 如果 args.PrevLogIndex 小于等于当前节点的最后一个日志条目索引，则说明 args.PrevLogIndex 日志条目在当前节点的日志范围内，可以进行任期对比。
-		if rf.log[rf.logIndex2sliceIndex(args.PrevLogIndex)].Term != args.PrevLogTerm {
+		} else if args.PrevLogIndex > rf.lastIncludedIndex && args.PrevLogIndex <= lastLogIndex && rf.log[rf.logIndex2sliceIndex(args.PrevLogIndex)].Term != args.PrevLogTerm {
+			// 如果 args.PrevLogIndex 小于等于当前节点的最后一个日志条目索引，则说明 args.PrevLogIndex 日志条目在当前节点的日志范围内，可以进行任期对比。
 			// 如果 args.PrevLogIndex 处的日志条目任期不匹配，则需要尝试在本地范围内且在 args.PrevLogIndex 之前找到等于 args.PrevLogTerm 任期的日志条目，则将冲突点设置为该任期的第一个日志条目的索引。
 			conflictTerm := rf.log[rf.logIndex2sliceIndex(args.PrevLogIndex)].Term
 			reply.ConflictIndex = args.PrevLogIndex
@@ -534,59 +457,65 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 					reply.ConflictIndex = i
 				}
 			}
-		} else {
-			// args.PrevLogIndex 处日志匹配，接受请求的日志条目
-			reply.Success = true
-			// 找到一个插入点 - 在现有日志（从PrevLogIndex + 1开始）和 RPC中发送的新条目之间存在任期不匹配的位置。
-			logInsertIndex := args.PrevLogIndex + 1
-			newEntriesIndex := 0
-			for {
-				if logInsertIndex >= rf.lastLogIndex()+1 || newEntriesIndex >= len(args.Entries) {
-					break
-				}
-				logInsertTerm, _ := rf.logTerm(logInsertIndex)
-				if logInsertTerm != args.Entries[newEntriesIndex].Term {
-					break
-				}
-				logInsertIndex++
-				newEntriesIndex++
-			}
-			// 在这个循环结束时：
-			// - logInsertIndex 指向日志的末尾，或者指向与来自领导者的条目任期不匹配的索引
-			// - newEntriesIndex 指向 Entries 的末尾，或者指向与对应日志条目任期不匹配的索引
-			if newEntriesIndex < len(args.Entries) {
-				// TODO:
-				// 	下方代码的作用如下:
-				//		1.从现有日志中保留 logInsertIndex 之前的所有条目（rf.log[:logInsertIndex]）
-				//		2.将领导者发送的新日志条目（args.Entries[newEntriesIndex:]）附加到保留的日志后面
-				//		3.用这个新组合替换当前节点的整个日志
-				rf.log = append(rf.log[:rf.logIndex2sliceIndex(logInsertIndex)], args.Entries[newEntriesIndex:]...)
-				// 持久化 Raft 状态，保存新的日志条目。
-				rf.persist()
-			}
-
-			// 设置提交索引。
-			if args.LeaderCommit > rf.commitIndex {
-				if args.LeaderCommit < rf.lastLogIndex() {
-					rf.commitIndex = args.LeaderCommit
-				} else {
-					rf.commitIndex = rf.lastLogIndex()
-				}
-				// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
-				rf.logCommitEventCh <- struct{}{}
-			}
+		} else if args.PrevLogIndex > lastLogIndex {
+			// 如果 args.PrevLogIndex 大于当前节点的最后一个日志条目索引，则说明请求的日志条目在当前节点的日志范围之外，无法处理。
+			reply.ConflictIndex = lastLogIndex + 1
+			reply.ConflictTerm = -1 // 因为无法判断请求的日志条目在当前节点的日志范围之外的任期，所以设置为 -1。
 		}
-	} else {
-		// 如果 args.PrevLogIndex 大于当前节点的最后一个日志条目索引，则说明请求的日志条目在当前节点的日志范围之外，无法处理。
-		reply.ConflictIndex = lastLogIndex + 1
-		reply.ConflictTerm = -1 // 因为无法判断请求的日志条目在当前节点的日志范围之外的任期，所以设置为 -1。
 	}
-	DPrintf("[%d] AppendEntries: reply=%+v", rf.me, reply)
+
+	// 如果存在冲突点，则拒绝 AppendEntries 请求
+	if reply.ConflictIndex != 0 {
+		DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
+		return
+	}
+
+	// args.PrevLogIndex 处日志匹配，接受请求的日志条目
+	reply.Success = true
+	// 找到一个插入点 - 在现有日志（从PrevLogIndex + 1开始）和 RPC中发送的新条目之间存在任期不匹配的位置。
+	logInsertIndex := args.PrevLogIndex + 1
+	newEntriesIndex := 0
+	for {
+		if logInsertIndex >= rf.lastLogIndex()+1 || newEntriesIndex >= len(args.Entries) {
+			break
+		}
+		logInsertTerm, _ := rf.logTerm(logInsertIndex)
+		if logInsertTerm != args.Entries[newEntriesIndex].Term {
+			break
+		}
+		logInsertIndex++
+		newEntriesIndex++
+	}
+	// 在这个循环结束时：
+	// - logInsertIndex 指向日志的末尾，或者指向与来自领导者的条目任期不匹配的索引
+	// - newEntriesIndex 指向 Entries 的末尾，或者指向与对应日志条目任期不匹配的索引
+	if newEntriesIndex < len(args.Entries) {
+		// TODO:
+		// 	下方代码的作用如下:
+		//		1.从现有日志中保留 logInsertIndex 之前的所有条目（rf.log[:logInsertIndex]）
+		//		2.将领导者发送的新日志条目（args.Entries[newEntriesIndex:]）附加到保留的日志后面
+		//		3.用这个新组合替换当前节点的整个日志
+		rf.log = append(rf.log[:rf.logIndex2sliceIndex(logInsertIndex)], args.Entries[newEntriesIndex:]...)
+		// 持久化 Raft 状态，保存新的日志条目。
+		rf.persist()
+	}
+
+	// 设置提交索引。
+	if args.LeaderCommit > rf.commitIndex {
+		if args.LeaderCommit < rf.lastLogIndex() {
+			rf.commitIndex = args.LeaderCommit
+		} else {
+			rf.commitIndex = rf.lastLogIndex()
+		}
+		// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
+		rf.logCommitEventCh <- struct{}{}
+	}
+	DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
 }
 
 // 向服务器发送 AppendEntries RPC
 func (rf *Raft) sendAppendEntries(server int, args *AppendEntriesArgs, reply *AppendEntriesReply) bool {
-	DPrintf("[%d] sending AppendEntries to %d, args: %+v", rf.me, server, args)
+	DPrintf("[%d] send AppendEntries to [%d], args: %+v", rf.me, server, args)
 	ok := rf.peers[server].Call("Raft.AppendEntries", args, reply)
 	return ok
 }
@@ -643,9 +572,6 @@ func (rf *Raft) InstallSnapshot(args *InstallSnapshotArgs, reply *InstallSnapsho
 	// 更新 Leader ID，用于 Follower 重定向客户端
 	rf.leaderId = args.LeaderId
 
-	// 初始化回复结构体
-	reply.Term = rf.currentTerm
-
 	// TODO:测试用例中存在网络波动，网络请求可能会乱序到达，所以需要处理乱序到达的 InstallSnapshot 请求，并且需要防抖处理，需要额外添加状态确定快照的发送者(用任期来判断，因为一个任期只有一个 Leader)。
 	// 如果 Leader 快照的索引小于当前节点的快照日志长度，则拒绝 InstallSnapshot 请求
 	if args.LastIncludedIndex < rf.lastIncludedIndex {
@@ -653,15 +579,18 @@ func (rf *Raft) InstallSnapshot(args *InstallSnapshotArgs, reply *InstallSnapsho
 		reply.Offset = -1
 		DPrintf("[%d] InstallSnapshot: reply: %+v", rf.me, reply)
 		return
-	} else if args.LastIncludedIndex == rf.lastIncludedIndex {
-		// 初始化回复结构体
-		reply.LastIncludedIndex = rf.lastIncludedIndex
-		// 判断快照接收的任期是否与当前节点的快照接收任期相同，如果不同，说明是新的快照发送，无脑接收新的快照分块
+	}
+
+	if args.LastIncludedIndex == rf.lastIncludedIndex {
+		// 判断快照接收的任期是否与当前节点的快照接收任期相同，如果不同，说明是新的快照发送，无脑接收新的快照分块。在接收新的快照分块之前，需要清空当前节点的快照和日志切片。
 		if args.Term != rf.lastSnapshotChunkReceiveTerm {
 			// 更新当前节点的快照接收任期
 			rf.lastSnapshotChunkReceiveTerm = args.Term
 			// 清空当前节点的快照和日志切片
 			rf.clearSnapshotAndLogSlice()
+		}
+		// 判断请求中的 Offset 是否等于当前节点的快照长度，如果相等，说明是连续的快照分块，可以直接追加到当前节点的快照
+		if args.Offset == rf.readSnapshotLength() {
 			// 追加 Leader 发送的快照分块到当前节点的快照
 			ok := rf.writeSnapshotChunk(args.Offset, args.Data)
 			if !ok {
@@ -688,161 +617,71 @@ func (rf *Raft) InstallSnapshot(args *InstallSnapshotArgs, reply *InstallSnapsho
 				}
 			}
 		} else {
-			// 需要判断请求中的 Offset 是否等于当前节点的快照长度，如果相等，说明是连续的快照分块，可以直接追加到当前节点的快照
-			if args.Offset == rf.readSnapshotLength() {
-				// 追加 Leader 发送的快照分块到当前节点的快照
-				ok := rf.writeSnapshotChunk(args.Offset, args.Data)
-				if !ok {
-					// 如果写入失败，则重置 Offset 为 0，表示下次需要重新发送快照分块
-					reply.Offset = 0
-				} else {
-					// 如果写入成功，则需要判断请求中的 Done 字段是否为 true。
-					if args.Done {
-						// 更新回复的 Offset 为当前节点的快照长度
-						reply.Offset = -1
-						// 更新当前节点的提交索引和最后一个应用的日志条目索引
-						rf.commitIndex = args.LastIncludedIndex
-						rf.lastApplied = args.LastIncludedIndex
-						// 如果 Done 为 true，说明 Leader 发送的快照分块已经是最后一个分块，则需要向 applyCh 发送一个 ApplyMsg，表示快照已经应用到状态机。
-						rf.applyCh <- ApplyMsg{
-							SnapshotValid: true,
-							Snapshot:      rf.persister.ReadSnapshot(),
-							SnapshotTerm:  rf.lastIncludedTerm,
-							SnapshotIndex: rf.lastIncludedIndex,
-						}
-					} else {
-						// 如果 Done 为 false，说明 Leader 还会继续发送快照分块，则更新回复的 Offset 为当前节点的快照长度
-						reply.Offset = rf.readSnapshotLength()
-					}
-				}
-			} else {
-				// 如果不相等，说明是乱序的快照分块，拒绝该请求，并回复当前节点的快照长度，表示下次需要从该偏移量开始重新发送快照分块
-				reply.Offset = rf.readSnapshotLength()
-			}
+			// 如果不相等，说明是乱序的快照分块，拒绝该请求，并回复当前节点的快照长度，表示下次需要从该偏移量开始重新发送快照分块
+			reply.Offset = rf.readSnapshotLength()
 		}
-	} else {
-		// 执行到这里时，说明 Leader 快照的索引大于当前节点的快照日志长度，说明 Leader 发送过来的快照包含了当前节点的快照，则需要更新当前节点的快照，但更新前需要根据 Leader 快照与当前节点的日志范围。
+	} else if args.LastIncludedIndex > rf.lastIncludedIndex {
+		// 执行到这里时，说明 Leader 快照的索引大于当前节点的快照日志长度，说明 Leader 发送过来的快照包含了当前节点的快照，则需要更新当前节点的快照，但更新前需要判断 Leader 快照与当前节点的日志范围。
 		// 更新当前节点的快照索引和任期
 		rf.lastIncludedIndex = args.LastIncludedIndex
 		rf.lastIncludedTerm = args.LastIncludedTerm
-		// 持久化 Raft 状态，保存新的快照索引和任期。
-		rf.persist()
-		// 初始化回复结构体
-		reply.LastIncludedIndex = rf.lastIncludedIndex
 		// 更新当前节点的快照接收任期
 		rf.lastSnapshotChunkReceiveTerm = args.Term
-		// 获取当前节点的最后一个日志条目索引和任期
+		// 获取当前节点的最后一个日志条目索引
 		lastLogIndex := rf.lastLogIndex()
 		// 如果 Leader 快照的索引大于当前节点的最后一个日志条目索引，更新操作为:将当前节点的日志清空，并将 Leader 快照的索引和任期设置为当前节点的快照。
-		if args.LastIncludedIndex > lastLogIndex {
+		if (args.LastIncludedIndex <= lastLogIndex && rf.logTermWithoutCheck(args.LastIncludedIndex) != args.LastIncludedTerm) || args.LastIncludedIndex > lastLogIndex {
 			// 清空当前节点的日志，TODO:注意日志条目索引是从 1 开始的，所以需要在日志中添加一个哑元条目。
 			rf.clearSnapshotAndLogSlice()
-			// 持久化 Raft 状态，保存新的快照索引和任期。
-			rf.persist()
-			// 将 Leader 快照的分块数据写入当前节点的快照
-			ok := rf.writeSnapshotChunk(args.Offset, args.Data)
-			if !ok {
-				// 如果写入失败，则重置 Offset 为 0，表示下次需要重新发送快照分块
-				reply.Offset = 0
-			} else {
-				// 如果写入成功，则需要判断请求中的 Done 字段是否为 true。
-				if args.Done {
-					// 更新回复的 Offset 为当前节点的快照长度
-					reply.Offset = -1
-					// 更新当前节点的提交索引和最后一个应用的日志条目索引
-					rf.commitIndex = args.LastIncludedIndex
-					rf.lastApplied = args.LastIncludedIndex
-					// 如果 Done 为 true，说明 Leader 发送的快照分块已经是最后一个分块，则需要向 applyCh 发送一个 ApplyMsg，表示快照已经应用到状态机。
-					rf.applyCh <- ApplyMsg{
-						SnapshotValid: true,
-						Snapshot:      rf.persister.ReadSnapshot(),
-						SnapshotTerm:  rf.lastIncludedTerm,
-						SnapshotIndex: rf.lastIncludedIndex,
-					}
-				} else {
-					// 如果 Done 为 false，说明 Leader 还会继续发送快照分块，则更新回复的 Offset 为当前节点的快照长度
-					reply.Offset = rf.readSnapshotLength()
-				}
-			}
+		} else if args.LastIncludedIndex <= lastLogIndex && rf.logTermWithoutCheck(args.LastIncludedIndex) == args.LastIncludedTerm {
+			// args.LastIncludedIndex 处日志匹配，进行本地日志截断
+			// 从 Leader 快照的索引进行截断
+			entries := rf.log[rf.logIndex2sliceIndex(args.LastIncludedIndex)+1:]
+			// 清空当前节点的日志切片
+			rf.clearLogSlice()
+			// 将截断后的日志条目添加到当前节点的日志切片中
+			rf.log = append(rf.log, entries...)
+			// 清空当前节点的快照
+			rf.clearSnapshot()
+		}
+		// 将 Leader 快照的分块数据写入当前节点的快照
+		ok := rf.writeSnapshotChunk(args.Offset, args.Data)
+		if !ok {
+			// 如果写入失败，则重置 Offset 为 0，表示下次需要重新发送快照分块
+			reply.Offset = 0
 		} else {
-			// 如果 Leader 快照的索引小于等于当前节点的最后一个日志条目索引，则需要将当前节点的日志截断到 Leader 快照的索引。
-			// 判断截断点与 Leader 快照的任期是否相同
-			term, _ := rf.logTerm(args.LastIncludedIndex)
-			if term != args.LastIncludedTerm {
-				// 如果发生冲突，则清空当前节点的日志，保留 Leader 快照的索引和任期。
-				rf.clearSnapshotAndLogSlice()
-				// 持久化 Raft 状态，保存新的快照索引和任期。
-				rf.persist()
-				// 将 Leader 快照的分块数据写入当前节点的快照
-				ok := rf.writeSnapshotChunk(args.Offset, args.Data)
-				if !ok {
-					// 如果写入失败，则重置 Offset 为 0，表示下次需要重新发送快照分块
-					reply.Offset = 0
-				} else {
-					// 如果写入成功，则需要判断请求中的 Done 字段是否为 true。
-					if args.Done {
-						// 更新回复的 Offset 为当前节点的快照长度
-						reply.Offset = -1
-						// 更新当前节点的提交索引和最后一个应用的日志条目索引
-						rf.commitIndex = args.LastIncludedIndex
-						rf.lastApplied = args.LastIncludedIndex
-						// 如果 Done 为 true，说明 Leader 发送的快照分块已经是最后一个分块，则需要向 applyCh 发送一个 ApplyMsg，表示快照已经应用到状态机。
-						rf.applyCh <- ApplyMsg{
-							SnapshotValid: true,
-							Snapshot:      rf.persister.ReadSnapshot(),
-							SnapshotTerm:  rf.lastIncludedTerm,
-							SnapshotIndex: rf.lastIncludedIndex,
-						}
-					} else {
-						// 如果 Done 为 false，说明 Leader 还会继续发送快照分块，则更新回复的 Offset 为当前节点的快照长度
-						reply.Offset = rf.readSnapshotLength()
-					}
+			// 如果写入成功，则需要判断请求中的 Done 字段是否为 true。
+			if args.Done {
+				// 更新回复的 Offset 为当前节点的快照长度
+				reply.Offset = -1
+				// 更新当前节点的提交索引和最后一个应用的日志条目索引
+				rf.commitIndex = args.LastIncludedIndex
+				rf.lastApplied = args.LastIncludedIndex
+				// 如果 Done 为 true，说明 Leader 发送的快照分块已经是最后一个分块，则需要向 applyCh 发送一个 ApplyMsg，表示快照已经应用到状态机。
+				rf.applyCh <- ApplyMsg{
+					SnapshotValid: true,
+					Snapshot:      rf.persister.ReadSnapshot(),
+					SnapshotTerm:  rf.lastIncludedTerm,
+					SnapshotIndex: rf.lastIncludedIndex,
 				}
 			} else {
-				// 从 Leader 快照的索引进行截断
-				entries := rf.log[rf.logIndex2sliceIndex(args.LastIncludedIndex)+1:]
-				// 清空当前节点的日志切片
-				rf.clearLogSlice()
-				// 将截断后的日志条目添加到当前节点的日志切片中
-				rf.log = append(rf.log, entries...)
-				// 持久化 Raft 状态，保存新的快照索引和任期。
-				rf.persist()
-				// 清空当前节点的快照
-				rf.clearSnapshot()
-				// 将 Leader 快照的分块数据写入当前节点的快照
-				ok := rf.writeSnapshotChunk(args.Offset, args.Data)
-				if !ok {
-					// 如果写入失败，则重置 Offset 为 0，表示下次需要重新发送快照分块
-					reply.Offset = 0
-				} else {
-					// 如果写入成功，则需要判断请求中的 Done 字段是否为 true。
-					if args.Done {
-						// 更新回复的 Offset 为当前节点的快照长度
-						reply.Offset = -1
-						// 更新当前节点的提交索引和最后一个应用的日志条目索引
-						rf.commitIndex = args.LastIncludedIndex
-						rf.lastApplied = args.LastIncludedIndex
-						// 如果 Done 为 true，说明 Leader 发送的快照分块已经是最后一个分块，则需要向 applyCh 发送一个 ApplyMsg，表示快照已经应用到状态机。
-						rf.applyCh <- ApplyMsg{
-							SnapshotValid: true,
-							Snapshot:      rf.persister.ReadSnapshot(),
-							SnapshotTerm:  rf.lastIncludedTerm,
-							SnapshotIndex: rf.lastIncludedIndex,
-						}
-					} else {
-						// 如果 Done 为 false，说明 Leader 还会继续发送快照分块，则更新回复的 Offset 为当前节点的快照长度
-						reply.Offset = rf.readSnapshotLength()
-					}
-				}
+				// 如果 Done 为 false，说明 Leader 还会继续发送快照分块，则更新回复的 Offset 为当前节点的快照长度
+				reply.Offset = rf.readSnapshotLength()
 			}
 		}
 	}
-	DPrintf("[%d] InstallSnapshot: reply: %+v", rf.me, reply)
+
+	// 回复结构体
+	reply.Term = rf.currentTerm
+	reply.LastIncludedIndex = rf.lastIncludedIndex
+	// 持久化 Raft 状态，保存新的快照索引和任期。
+	rf.persist()
+	DPrintf("[%d] InstallSnapshot reply: %+v", rf.me, reply)
 }
 
 // 向服务器发送 InstallSnapshot RPC
 func (rf *Raft) sendInstallSnapshot(server int, args *InstallSnapshotArgs, reply *InstallSnapshotReply) bool {
-	DPrintf("[%d] sending InstallSnapshot to %d, args: %+v", rf.me, server, args)
+	DPrintf("[%d] send InstallSnapshot to [%d], args: %+v", rf.me, server, args)
 	ok := rf.peers[server].Call("Raft.InstallSnapshot", args, reply)
 	return ok
 }
@@ -875,13 +714,23 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 		return -1, -1, false
 	}
 
+	DPrintf("[%d] Start command: %v", rf.me, command)
 	// 创建一个日志条目，并将其添加到 Raft 日志中
 	rf.log = append(rf.log, LogEntry{command, rf.currentTerm})
 	index = rf.lastLogIndex()
 	term = rf.currentTerm
 	// 持久化 Raft 状态，保存新的日志条目。
 	rf.persist()
-
+	// 通知心跳协程立即发送心跳，以便尽快将日志条目复制到其他节点。
+	// TODO:
+	// 		注意这里必须使用进行非阻塞发送，避免阻塞当前协程。如果是阻塞发送，可能会发生死锁。
+	// 		当前 Start 线程持有锁，阻塞在这里，startLeaderHeartbeat 线程从定时器通道获得信号，而不是从 startCommandCh 通道获得信号时，调用 leaderSendAppendEntriesAndInstallSnapshot() 方法发送心跳时，就会产生死锁。
+	//		由于 logEventCh 是日志提交通知通道，必须要求强一致性，不能使用非阻塞发送。
+	select {
+	case rf.startCommandCh <- struct{}{}:
+	default:
+		// 如果通道满了就忽略，因为已经有待处理的心跳请求
+	}
 	return index, term, isLeader
 }
 
@@ -894,8 +743,9 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 func (rf *Raft) Kill() {
 	atomic.StoreInt32(&rf.dead, 1)
 	// 如果需要，你的代码在这里。
-	// 关闭日志提交通知通道，并等待监控该通道的协程退出。
-	close(rf.logCommitEventCh)
+	DPrintf("[%d] is killed", rf.me)
+	//// 关闭日志提交通知通道，并等待监控该通道的协程退出。
+	//close(rf.logCommitEventCh)
 }
 
 func (rf *Raft) killed() bool {
@@ -1007,27 +857,36 @@ func (rf *Raft) logTerm(logIndex int) (int, bool) {
 	}
 }
 
+// logTerm 返回此服务器的指定日志索引的任期。因为 LastIncludedIndex 以前的日志条目已经被快照覆盖，所以只能查询快照及其之后的日志条目。
+// bool 类型的返回值表示查询是否成功，如果日志索引小于快照中包含的最后日志条目的索引，则返回 false。
+// 注意：该函数需要在锁定 Raft 实例的情况下调用，以保护共享
+func (rf *Raft) logTermWithoutCheck(logIndex int) int {
+	// 如果日志索引小于等于快照中包含的最后日志条目的索引，则返回 -1
+	if logIndex < rf.lastIncludedIndex {
+		return -1
+	} else if logIndex == rf.lastIncludedIndex {
+		if rf.lastIncludedIndex == 0 {
+			// 如果快照中没有包含任何日志条目，则返回 -1
+			return -1
+		} else {
+			// 如果日志索引等于快照中包含的最后日志条目的索引，则返回快照中包含的最后日志条目的任期
+			return rf.lastIncludedTerm
+		}
+	}
+	// 将日志索引转换为切片索引
+	sliceIndex := rf.logIndex2sliceIndex(logIndex)
+	// 如果切片索引在日志切片范围内，则返回对应的日志条目的任期
+	if sliceIndex < len(rf.log) {
+		return rf.log[sliceIndex].Term
+	} else {
+		// 如果切片索引不在日志切片范围内，则返回 -1
+		return -1
+	}
+}
+
 // updateCommitIndex 更新提交索引，确保提交索引不小于快照中包含的最后日志条目的索引。
 // 该函数需要在锁定 Raft 实例的情况下调用，以保护共享状态
 func (rf *Raft) updateCommitIndex() {
-	//// TODO:通过为各个服务器的匹配索引 matchIndex[] 进行排序，找到中位数 midMatchIndex，则说明大多数节点(大多数节点指的是中位数索引之后对应的节点)已经复制了 midMatchIndex 及其节点以前的日志条目，可以将 midMatchIndex 作为提交索引。
-	//sortedMatchIndex := make([]int, 0) // 初始化一个长度为 0 的切片，用于存储匹配索引
-	//sortedMatchIndex = append(sortedMatchIndex, rf.lastLogIndex())
-	//for peerId := 0; peerId < len(rf.peers); peerId++ {
-	//	if peerId != rf.me { // 不需要为自己设置
-	//		sortedMatchIndex = append(sortedMatchIndex, rf.matchIndex[peerId])
-	//	}
-	//}
-	//sort.Ints(sortedMatchIndex)
-	//newCommitIndex := sortedMatchIndex[(len(sortedMatchIndex) -1 ) / 2]
-	//// 更新提交索引，TODO:注意，某个节点进行日志压缩时，一定只能对提交索引前的日志条目进行压缩，所以提交索引一定大于等于快照中包含的最后日志条目的索引。
-	//term, _ := rf.logTerm(newCommitIndex)
-	//if newCommitIndex > rf.commitIndex && term == rf.currentTerm {
-	//	// TODO:提交时需要检查提交索引对应的日志条目的任期是否与当前任期相同，如果相同，则更新提交索引。
-	//	rf.commitIndex = newCommitIndex
-	//	rf.logCommitEventCh <- struct{}{} // 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
-	//}
-
 	// 日志提交逻辑
 	savedCommitIndex := rf.commitIndex
 	for i := rf.logIndex2sliceIndex(rf.commitIndex + 1); i < len(rf.log); i++ {
@@ -1144,26 +1003,67 @@ func (rf *Raft) startLeader() {
 		}
 	}
 
-	// 每隔 heartbeatTimeout 时间发送一次心跳。
-	go func(heartbeatTimeout time.Duration) {
-		rf.leaderSendAppendEntriesAndInstallSnapshot()
-		// 创建了一个定时器，每隔 heartbeatTimeout 固定时间，向定时器对应的通道发送一个信号。TODO:注意这里使用newTicker()，而不是使用newTimer()。
-		ticker := time.NewTicker(heartbeatTimeout)
-		// 领导者定期发送心跳。
-		for rf.killed() == false {
-			<-ticker.C // 等待定时器的信号
-			// 发送心跳
-			rf.leaderSendAppendEntriesAndInstallSnapshot()
+	// 启动领导者心跳处理
+	go rf.startLeaderHeartbeat()
+}
 
+// startLeaderHeartbeat 定时发送心跳，每隔 heartbeatTimeout 时间发送一次心跳。
+func (rf *Raft) startLeaderHeartbeat() {
+	DPrintf("[%d] starting leader heartbeat", rf.me)
+	// 初始化心跳定时器
+	rf.mu.Lock()
+	rf.heartbeatTimer = time.NewTimer(HeartbeatInterval) // 设置心跳定时器为 HeartbeatInterval
+	rf.mu.Unlock()
+	// 立即发送一次心跳
+	rf.leaderSendAppendEntriesAndInstallSnapshot()
+	for rf.killed() == false {
+		doSend := false
+		// 监听定时器 rf.heartbeatTimer.C 通道和 rf.startCommandCh 通道。
+		select {
+		// 监听定时器的通道 rf.heartbeatTimer.C
+		case <-rf.heartbeatTimer.C:
+			doSend = true
+
+			// 重置定时器，使其在 HeartbeatInterval 后再次触发。
+			rf.heartbeatTimer.Stop()
+			rf.heartbeatTimer.Reset(HeartbeatInterval)
+		// 监听 startCommandCh 通道
+		case _, ok := <-rf.startCommandCh:
+			// TODO:当 startCommandCh 通道被关闭时，ok 变量为 false，会执行 else 分支结束当前线程。
+			if ok {
+				doSend = true
+			} else {
+				DPrintf("[%d] startCommandCh is closed, stopping leader heartbeat", rf.me)
+				return
+			}
+
+			// 重置定时器为心跳超时时间。
+			// TODO:
+			// 	1.这段代码的作用是处理定时器的排空操作，这是 Go 语言中处理定时器重置时的一个常见模式。
+			//  2.当调用 timer.Stop() 方法时，如果定时器已经过期且事件已经发送到通道，但还没有被接收，那么 timer.Stop() 会返回 false。在这种情况下，你需要从通道中读取这个事件，否则它会一直留在通道中。
+			// 	3.timer.Stop() - 尝试停止定时器，并检查返回值
+			// 		3.1 如果返回 true，说明定时器成功停止，还没有发送事件到通道
+			//		3.2 如果返回 false，说明定时器已经过期，事件已经发送到通道或者定时器已经被停止。代码 <-timer.C 的作用是从通道中读取并丢弃那个已经发送但未被接收的事件。
+			//  4.这种操作确保了在重置定时器之前，通道 timer.C 中没有残留的事件，避免了定时器行为的不确定性。如果不这样做，可能会导致在重置后立即触发，因为通道中已经有一个未处理的事件。
+			if !rf.heartbeatTimer.Stop() {
+				<-rf.heartbeatTimer.C
+			}
+			// 重置定时器，使其在 HeartbeatInterval 后再次触发。
+			rf.heartbeatTimer.Reset(HeartbeatInterval)
+		}
+
+		if doSend {
+			// 如果不再是领导者，停止心跳循环。
 			rf.mu.Lock()
-			// TODO:如果 rf.state 不是 Leader，则说明其他后台线程已经改变了 节点 的状态，当前线程不再需要继续处理，直接 return 结束。
 			if rf.state != Leader {
 				rf.mu.Unlock()
 				return
 			}
 			rf.mu.Unlock()
+			// 领导者发送心跳给所有对等节点
+			rf.leaderSendAppendEntriesAndInstallSnapshot()
 		}
-	}(50 * time.Millisecond)
+	}
 }
 
 // leaderSendAppendEntries 向所有其他服务器发送 AppendEntries RPC 和 InstallSnapshot RPC。
@@ -1173,7 +1073,6 @@ func (rf *Raft) leaderSendAppendEntriesAndInstallSnapshot() {
 		rf.mu.Unlock()
 		return // 如果当前状态不是 Leader，则不发送 AppendEntries RPC 和 InstallSnapshot RPC。
 	}
-	rf.mu.Unlock()
 
 	// 遍历所有其他服务器并发送 AppendEntries RPC
 	for peerId := 0; peerId < len(rf.peers); peerId++ {
@@ -1187,6 +1086,7 @@ func (rf *Raft) leaderSendAppendEntriesAndInstallSnapshot() {
 			}
 		}
 	}
+	rf.mu.Unlock()
 }
 
 // leaderSendAppendEntries 向对应 peerId 服务器发送 AppendEntries RPC。
@@ -1522,19 +1422,22 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// 你的初始化代码在这里 (2A, 2B, 2C)。
 	rf.applyCh = applyCh
-	rf.commitIndex = 0                        // 初始化已提交日志条目的索引为 0
-	rf.lastApplied = 0                        // 初始化已应用到状态机的日志条目索
-	rf.logCommitEventCh = make(chan struct{}) // 创建一个用于日志提交事件的通知通道
-	rf.log = append(rf.log, LogEntry{})       // 初始化日志条目，添加一个哑元日志
-	rf.lastIncludedIndex = 0                  // 初始化快照中包含的最后日志条目的索引为 0
-	rf.lastIncludedTerm = -1                  // 初始化快照中包含的最后日志条目的任期为 -1
-	rf.lastSnapshotChunkReceiveTerm = -1      // 初始化接收到的快照的任期为 -1
+	rf.commitIndex = 0                            // 初始化已提交日志条目的索引为 0
+	rf.lastApplied = 0                            // 初始化已应用到状态机的日志条目索
+	rf.logCommitEventCh = make(chan struct{}, 16) // 创建一个用于日志提交事件的通知通道，TODO:使用容量为16的缓冲通道，如果不带参数，则是无缓冲通道，发送和接收操作必须同时进行，否则会阻塞。
+	rf.log = append(rf.log, LogEntry{})           // 初始化日志条目，添加一个哑元日志
+	rf.lastIncludedIndex = 0                      // 初始化快照中包含的最后日志条目的索引为 0
+	rf.lastIncludedTerm = -1                      // 初始化快照中包含的最后日志条目的任期为 -1
+	rf.lastSnapshotChunkReceiveTerm = -1          // 初始化接收到的快照的任期为 -1
+	rf.startCommandCh = make(chan struct{}, 1)    // StartCommand 通知通道，TODO:使用容量为1的缓冲通道，如果不带参数，则是无缓冲通道，发送和接收操作必须同时进行，否则会阻塞。即使有多个连续的 Start() 调用，也只会触发一次心跳。
 
 	// 从崩溃前持久化的状态初始化
 	rf.readPersist(persister.ReadRaftState())
 
 	// 启动 Raft 的事件循环，处理选举、日志提交等事件。
 	rf.startEventLoop()
+
+	DPrintf("[%d] start Raft server", rf.me)
 
 	return rf
 }
