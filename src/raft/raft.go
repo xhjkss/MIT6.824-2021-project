@@ -217,7 +217,7 @@ func (rf *Raft) CondInstallSnapshot(lastIncludedTerm int, lastIncludedIndex int,
 		// 拒绝快照请求，返回 false。
 		DPrintf("[%d] CondInstallSnapshot reply: rejected 2 because args.lastIncludedIndex %d < rf.lastIncludedIndex %d", rf.me, lastIncludedIndex, rf.lastIncludedIndex)
 		return false
-	} else if lastIncludedIndex < lastLogIndex {
+	} else if lastIncludedIndex <= lastLogIndex {
 		// 执行到这里时，说明请求的快照索引在当前节点的日志范围内，需要根据情况截断日志。
 		// 如果阶段点处的日志任期不匹配，则清空日志切片，安装请求中的快照。
 		if rf.logTermWithoutCheck(lastIncludedTerm) != lastIncludedTerm {
@@ -261,7 +261,7 @@ func (rf *Raft) Snapshot(index int, snapshot []byte) {
 	if index <= rf.lastIncludedIndex {
 		DPrintf("[%d] Snapshot reply: rejected 1 because args.lastIncludedIndex %d <= rf.lastIncludedIndex %d", rf.me, index, rf.lastIncludedIndex)
 		return
-	} else if index < rf.lastLogIndex() {
+	} else if index <= rf.lastLogIndex() {
 		// 截断日志到快照索引处。
 		// 获取阶段点的日志条目的任期
 		lastIncludedTerm, _ := rf.logTerm(index)
@@ -526,7 +526,7 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 		// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
 		rf.logCommitEventCh <- struct{}{}
 	}
-	rf.LogStateWithNoLock()
+	//rf.LogStateWithNoLock()
 	DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
 }
 
@@ -1470,7 +1470,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// 从崩溃前持久化的状态初始化
 	rf.readPersist(persister.ReadRaftState())
-	rf.LogStateWithLock()
+	//rf.LogStateWithLock()
 
 	// 启动 Raft 的事件循环，处理选举、日志提交等事件。
 	rf.startEventLoop()
