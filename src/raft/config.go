@@ -176,7 +176,7 @@ const SnapShotInterval = 10
 func (cfg *config) applierSnap(i int, applyCh chan ApplyMsg) {
 	lastApplied := 0
 	for m := range applyCh {
-		//DPrintf("server [%v] applyCh receive m=%+v\n", i, m)
+		DPrintf("server [%v] applyCh receive m=%+v\n", i, m)
 		if m.SnapshotValid {
 			//DPrintf("Installsnapshot %v %v\n", m.SnapshotIndex, lastApplied)
 			DPrintf("server [%v] Installsnapshot %v\n", i, m)

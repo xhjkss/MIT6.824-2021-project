@@ -17,6 +17,7 @@ package raft
 import (
 	"6.824/labgob"
 	"bytes"
+	"fmt"
 	"math/rand"
 	//	"bytes"
 	"sync"
@@ -49,6 +50,11 @@ type ApplyMsg struct {
 type LogEntry struct {
 	Command interface{}
 	Term    int
+}
+
+// EmptyCommand 是一个空的命令类型，用于 raft 新 Leader 提交空日志，达到提交老 Leader 保存但未提交的日志条目，是为 KVServer 服务的。
+// TODO:具体原因: raft 选举后假如当前 term 没有 新start 的 entry，那么之前 term 遗留下的 entry 永远不会 commit，这样会导致 KVServer 层之前的请求一直等待，无法返回。
+type EmptyCommand struct {
 }
 
 type RaftNodeState int
@@ -139,12 +145,6 @@ func (rf *Raft) persist() {
 	encoder.Encode(rf.log)
 	encoder.Encode(rf.lastIncludedIndex)
 	encoder.Encode(rf.lastIncludedTerm)
-
-	// TODO:
-	// 	由于重启之后 lastApplied 和 commitIndex 都会被初始化为 0。测试案例存在一种情况，当前节点重启后立即收到AppendEntries RPC 请求，导致应用索引 lastApplied 落后于提交索引 commitIndex，产生应用顺序错误。
-	//  所以这里可以采用快照恢复技术恢复 lastApplied 和 commitIndex 的值。但是也存在一种情况是当前节点在崩溃前，没有快照数据，无法恢复 lastApplied 和 commitIndex 的值。所以只能将将它们持久化。
-	encoder.Encode(rf.commitIndex)
-	encoder.Encode(rf.lastApplied)
 	data := buffer.Bytes()
 	rf.persister.SaveRaftState(data)
 }
@@ -168,9 +168,9 @@ func (rf *Raft) readPersist(data []byte) {
 
 	// TODO:
 	// 	由于重启之后 lastApplied 和 commitIndex 都会被初始化为 0。测试案例存在一种情况，当前节点重启后立即收到AppendEntries RPC 请求，导致应用索引 lastApplied 落后于提交索引 commitIndex，产生应用顺序错误。
-	//  所以这里可以采用快照恢复技术恢复 lastApplied 和 commitIndex 的值。但是也存在一种情况是当前节点在崩溃前，没有快照数据，无法恢复 lastApplied 和 commitIndex 的值。所以只能将将它们持久化。
-	decoder.Decode(&rf.commitIndex)
-	decoder.Decode(&rf.lastApplied)
+	//  因为快照的最后一个日志索引是 rf.lastIncludedIndex，则说明最后提交和应用的日志索引至少是 rf.lastIncludedIndex，所以这里将 lastApplied 和 commitIndex 都更新为 rf.lastIncludedIndex。
+	rf.commitIndex = rf.lastIncludedIndex
+	rf.lastApplied = rf.lastIncludedIndex
 }
 
 // RaftStateSize 返回 Raft 状态的大小，暴露相关方法给 server 类使用。
@@ -181,6 +181,18 @@ func (rf *Raft) RaftStateSize() int {
 // ReadSnapshot 返回 Raft 的快照数据，暴露相关方法给 server 类使用。
 func (rf *Raft) ReadSnapshot() []byte {
 	return rf.persister.ReadSnapshot()
+}
+
+// LogStateWithLock 打印当前节点的日志状态，是一个调试方法。
+func (rf *Raft) LogStateWithLock() {
+	rf.mu.Lock()
+	fmt.Printf("[%d] currentTerm: %d, votedFor: %d, logSiliceLength: %+v, lastIncludedIndex: %d, lastIncludedTerm: %d, commitIndex: %d, lastApplied: %d\n", rf.me, rf.currentTerm, rf.votedFor, len(rf.log)-1, rf.lastIncludedIndex, rf.lastIncludedTerm, rf.commitIndex, rf.lastApplied)
+	rf.mu.Unlock()
+}
+
+// LogStateWithNoLock 打印当前节点的日志状态，是一个调试方法。
+func (rf *Raft) LogStateWithNoLock() {
+	fmt.Printf("[%d] currentTerm: %d, votedFor: %d, logSiliceLength: %+v, lastIncludedIndex: %d, lastIncludedTerm: %d, commitIndex: %d, lastApplied: %d\n", rf.me, rf.currentTerm, rf.votedFor, len(rf.log)-1, rf.lastIncludedIndex, rf.lastIncludedTerm, rf.commitIndex, rf.lastApplied)
 }
 
 // 服务想要切换到快照。只有当 Raft 自从在 applyCh 上通信快照以来没有更新的信息时才这样做。
@@ -466,6 +478,10 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 
 	// 如果存在冲突点，则拒绝 AppendEntries 请求
 	if reply.ConflictIndex != 0 {
+		// TODO:
+		// 	不加下方这行代码时，测试 TestSnapshotInstallUnCrash2D 有时会通过不了，原因不明，感觉 go 也有 java 类似的内存可见性问题。
+		// 	目前加与不加下方这行代码，测试 TestSnapshotInstallUnCrash2D 都能通过，遇不到不通过的情况了，原因不明。
+		//rf.LogStateWithNoLock()
 		DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
 		return
 	}
@@ -510,6 +526,7 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 		// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
 		rf.logCommitEventCh <- struct{}{}
 	}
+	rf.LogStateWithNoLock()
 	DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
 }
 
@@ -1003,6 +1020,11 @@ func (rf *Raft) startLeader() {
 		}
 	}
 
+	// 用于 raft 新 Leader 提交空日志，达到提交老 Leader 保存但未提交的日志条目，是为 KVServer 服务的。
+	// TODO:具体原因: raft 选举后假如当前 term 没有新 start 的 entry，那么之前 term 遗留下的 entry 永远不会 commit，这样会导致 KVServer 层之前的请求一直等待，无法返回。
+	// TODO:加了这行代码后，raft 相关测试有些就通过不了了。
+	//go rf.Start(EmptyCommand{})
+
 	// 启动领导者心跳处理
 	go rf.startLeaderHeartbeat()
 }
@@ -1401,10 +1423,24 @@ func (rf *Raft) logCommitEventLoop() {
 	}
 }
 
+// logCommitTickerEventLoop 线程定时向 logCommitEventCh 发送信号，检查是否有新的日志条目需要提交。
+// 在未使用快照时，未持久化 commitIndex 和 lastApplied 的前提下，当节点重启时，会导致应用层数据丢失，需要重做日志提交。
+func (rf *Raft) logCommitTickerEventLoop() {
+	// 创建一个定时器，每隔 10ms 向 logCommitEventCh 通道发送一个信号。
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop() // 确保在函数结束时停止定时器
+
+	for rf.killed() == false {
+		<-ticker.C                        // 等待定时器的信号
+		rf.logCommitEventCh <- struct{}{} // 向日志提交事件通道发送一个信号，表示有新的日志条目需要提交
+	}
+}
+
 // startEventLoop 启动 Raft 的事件循环，处理选举、日志提交等事件。
 func (rf *Raft) startEventLoop() {
-	go rf.electionEventLoop()  // 启动选举事件循环
-	go rf.logCommitEventLoop() // 启动日志提交事件循环
+	go rf.electionEventLoop()        // 启动选举事件循环
+	go rf.logCommitEventLoop()       // 启动日志提交事件循环
+	go rf.logCommitTickerEventLoop() // 定时向日志提交事件通道发送信号，检查是否有新的日志条目需要提交。
 }
 
 // 服务或测试器想要创建一个 Raft 服务器。所有 Raft 服务器（包括这个）的端口都在 peers[] 中。
@@ -1415,6 +1451,7 @@ func (rf *Raft) startEventLoop() {
 // Make() 必须快速返回，因此它应该为任何长时间运行的工作启动 goroutine。
 func Make(peers []*labrpc.ClientEnd, me int,
 	persister *Persister, applyCh chan ApplyMsg) *Raft {
+	labgob.Register(EmptyCommand{})
 	rf := &Raft{}
 	rf.peers = peers
 	rf.persister = persister
@@ -1433,6 +1470,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 
 	// 从崩溃前持久化的状态初始化
 	rf.readPersist(persister.ReadRaftState())
+	rf.LogStateWithLock()
 
 	// 启动 Raft 的事件循环，处理选举、日志提交等事件。
 	rf.startEventLoop()
