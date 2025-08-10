@@ -1,21 +1,31 @@
 package kvraft
 
+// 错误类型常量
 const (
 	OK             = "OK"
 	ErrNoKey       = "ErrNoKey"
 	ErrWrongLeader = "ErrWrongLeader"
+	ErrTimeOut     = "ErrTimeOut"
+)
+
+// 命令类型常量
+const (
+	GET    = "Get"
+	PUT    = "Put"
+	APPEND = "Append"
 )
 
 type Err string
 
-// Put or Append
+// Put 或 Append 操作
 type PutAppendArgs struct {
 	Key   string
 	Value string
-	Op    string // "Put" or "Append"
-	// You'll have to add definitions here.
-	// Field names must start with capital letters,
-	// otherwise RPC will break.
+	Op    string // "Put" 或 "Append"
+	// 你需要在这里添加字段定义。
+	// 字段名必须以大写字母开头，否则 RPC 会出错。
+	ClientId  int64 // 客户端唯一标识
+	RequestId int64 // 请求的唯一标识
 }
 
 type PutAppendReply struct {
@@ -24,7 +34,9 @@ type PutAppendReply struct {
 
 type GetArgs struct {
 	Key string
-	// You'll have to add definitions here.
+	// 你需要在这里添加字段定义。
+	ClientId  int64 // 客户端唯一标识
+	RequestId int64 // 请求的唯一标识
 }
 
 type GetReply struct {
