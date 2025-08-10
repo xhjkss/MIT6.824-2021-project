@@ -15,10 +15,12 @@ package raft
 //
 
 import (
-	"6.824/labgob"
 	"bytes"
 	"fmt"
 	"math/rand"
+
+	"6.824/labgob"
+
 	//	"bytes"
 	"sync"
 	"sync/atomic"
@@ -67,7 +69,11 @@ const (
 
 const SnapshotChunkSize = 1024 // 快照分块大小
 
-const HeartbeatInterval = 50 * time.Millisecond // 心跳间隔时间
+const (
+	HeartbeatInterval    = 50 * time.Millisecond  // 心跳间隔时间
+	CheckApplyInterval   = 50 * time.Millisecond  // 检查 ApplyMsg 通道的间隔时间
+	ChangeLeaderInterval = 100 * time.Millisecond // 领导者切换时大概的间隔时间
+)
 
 // 实现单个 Raft 节点的 Go 对象。
 type Raft struct {
@@ -523,8 +529,12 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 		} else {
 			rf.commitIndex = rf.lastLogIndex()
 		}
-		// 向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。
-		rf.logCommitEventCh <- struct{}{}
+		// 使用非阻塞方式向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。避免消费速度跟不上生产速度时因阻塞导致的死锁问题。
+		select {
+		case rf.logCommitEventCh <- struct{}{}:
+		default:
+			// 如果通道已满，则不发送信号，避免阻塞。
+		}
 	}
 	//rf.LogStateWithNoLock()
 	DPrintf("[%d] AppendEntries reply: %+v", rf.me, reply)
@@ -1400,47 +1410,54 @@ func (rf *Raft) electionEventLoop() {
 
 // logCommitEventLoop 线程监听提交日志事件。
 func (rf *Raft) logCommitEventLoop() {
-	// TODO:for range 循环会一直运行，直到 logCommitEventCh 通道被关闭（这发生在节点被停止时）。这是一个常见的 Go 并发模式，用于实现事件监听器或消息处理器。
-	for range rf.logCommitEventCh {
-		rf.mu.Lock()
-		// 保存上次已应用的日志索引
-		savedLastApplied := rf.lastApplied
-		// 提取相关日志
-		var entries []LogEntry
-		if rf.commitIndex > rf.lastApplied {
-			entries = rf.log[rf.logIndex2sliceIndex(rf.lastApplied+1):rf.logIndex2sliceIndex(rf.commitIndex+1)]
-			rf.lastApplied = rf.commitIndex
-		}
-		rf.mu.Unlock()
-		// 通过 applyCh 发送日志条目到应用层
-		for i, entry := range entries {
-			rf.applyCh <- ApplyMsg{
-				CommandValid: true,
-				Command:      entry.Command,
-				CommandIndex: savedLastApplied + 1 + i, // 计算应用到状态机的日志条目的索引
-			}
-		}
-	}
-}
-
-// logCommitTickerEventLoop 线程定时向 logCommitEventCh 发送信号，检查是否有新的日志条目需要提交。
-// 在未使用快照时，未持久化 commitIndex 和 lastApplied 的前提下，当节点重启时，会导致应用层数据丢失，需要重做日志提交。
-func (rf *Raft) logCommitTickerEventLoop() {
-	// 创建一个定时器，每隔 10ms 向 logCommitEventCh 通道发送一个信号。
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop() // 确保在函数结束时停止定时器
-
+	// 创建一个定时器，每隔 CheckApplyInterval 向 logCommitEventCh 通道发送一个信号。
+	timer := time.NewTimer(CheckApplyInterval)
+	defer timer.Stop() // 确保在函数结束时停止定时器
 	for rf.killed() == false {
-		<-ticker.C                        // 等待定时器的信号
-		rf.logCommitEventCh <- struct{}{} // 向日志提交事件通道发送一个信号，表示有新的日志条目需要提交
+		select {
+		// 监听 timer.C 通道的事件，定时向 logCommitEventCh 通道发送一个信号，检查是否有新的日志条目需要提交。
+		case <-timer.C:
+			// 使用非阻塞方式向 logCommitEventCh 通道发送一个信号，表示有新的日志条目被提交。避免消费速度跟不上生产速度时因阻塞导致的死锁问题。
+			select {
+			case rf.logCommitEventCh <- struct{}{}:
+			default:
+				// 如果通道已满，则不发送信号，避免阻塞。
+			}
+			// 重置定时器，使其在 CheckApplyInterval 后再次触发。
+			timer.Reset(CheckApplyInterval)
+		// 监听 logCommitEventCh 通道的事件，处理提交日志事件。
+		case <-rf.logCommitEventCh:
+			rf.mu.Lock()
+			// 保存上次已应用的日志索引
+			savedLastApplied := rf.lastApplied
+			// 提取相关日志
+			var entries []LogEntry
+			if rf.commitIndex > rf.lastApplied {
+				entries = rf.log[rf.logIndex2sliceIndex(rf.lastApplied+1):rf.logIndex2sliceIndex(rf.commitIndex+1)]
+				rf.lastApplied = rf.commitIndex
+			}
+			rf.mu.Unlock()
+			// 通过 applyCh 发送日志条目到应用层
+			for i, entry := range entries {
+				rf.applyCh <- ApplyMsg{
+					CommandValid: true,
+					Command:      entry.Command,
+					CommandIndex: savedLastApplied + 1 + i, // 计算应用到状态机的日志条目的索引
+				}
+			}
+			// 重置定时器，使其在 CheckApplyInterval 后再次触发。
+			if !timer.Stop() {
+				<-timer.C // 如果定时器已经触发，则从通道中读取并丢弃事件
+			}
+			timer.Reset(CheckApplyInterval)
+		}
 	}
 }
 
 // startEventLoop 启动 Raft 的事件循环，处理选举、日志提交等事件。
 func (rf *Raft) startEventLoop() {
-	go rf.electionEventLoop()        // 启动选举事件循环
-	go rf.logCommitEventLoop()       // 启动日志提交事件循环
-	go rf.logCommitTickerEventLoop() // 定时向日志提交事件通道发送信号，检查是否有新的日志条目需要提交。
+	go rf.electionEventLoop()  // 启动选举事件循环
+	go rf.logCommitEventLoop() // 启动日志提交事件循环
 }
 
 // 服务或测试器想要创建一个 Raft 服务器。所有 Raft 服务器（包括这个）的端口都在 peers[] 中。
