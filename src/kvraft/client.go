@@ -86,11 +86,16 @@ func (ck *Clerk) Get(key string) string {
 				leaderId = ck.changeLeader()
 				time.Sleep(raft.ChangeLeaderInterval)
 				continue
+			default:
+				time.Sleep(raft.ChangeLeaderInterval)
+				leaderId = ck.changeLeader()
+				continue
 			}
 		} else {
 			// 如果 RPC 调用失败，说明 RPC 超时或网络问题，切换到下一个服务器作为 leader，并继续尝试
 			DPrintf("OpType: Get, ClientId: [%v], RequestId: [%v], Error: RPC call failed on LeaderId [%v]", ck.clientId, args.RequestId, leaderId)
 			leaderId = ck.changeLeader()
+			time.Sleep(raft.ChangeLeaderInterval)
 			continue
 		}
 	}
@@ -149,11 +154,16 @@ func (ck *Clerk) PutAppend(key string, value string, op string) {
 				leaderId = ck.changeLeader()
 				time.Sleep(raft.ChangeLeaderInterval)
 				continue
+			default:
+				time.Sleep(raft.ChangeLeaderInterval)
+				leaderId = ck.changeLeader()
+				continue
 			}
 		} else {
 			// 如果 RPC 调用失败，说明 RPC 超时或网络问题，切换到下一个服务器作为 leader，并继续尝试
 			DPrintf("OpType: %s, ClientId: [%v], RequestId: [%v], Error: RPC call failed on LeaderId [%v]", op, ck.clientId, args.RequestId, leaderId)
 			leaderId = ck.changeLeader()
+			time.Sleep(raft.ChangeLeaderInterval)
 			continue
 		}
 	}

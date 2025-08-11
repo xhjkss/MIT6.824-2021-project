@@ -1,5 +1,7 @@
 package kvraft
 
+import "time"
+
 // 错误类型常量
 const (
 	OK             = "OK"
@@ -13,6 +15,11 @@ const (
 	GET    = "Get"
 	PUT    = "Put"
 	APPEND = "Append"
+)
+
+const (
+	RpcTimeOut                = 500 * time.Millisecond
+	CheckServerKilledInterval = 1000 * time.Millisecond
 )
 
 type Err string

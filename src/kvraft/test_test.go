@@ -314,7 +314,7 @@ func GenericTest(t *testing.T, part string, nclients int, nservers int, unreliab
 			}
 			// 等待一段时间以确保服务器已关闭，因为 shutdown 不是一次真正的崩溃，也不是瞬时完成的
 			time.Sleep(electionTimeout)
-			// log.Printf("restart servers\n")
+			log.Printf("restart servers\n")
 			// 崩溃并重启所有服务器
 			for i := 0; i < nservers; i++ {
 				cfg.StartServer(i)
@@ -413,17 +413,16 @@ func TestBasic3A(t *testing.T) {
 	GenericTest(t, "3A", 1, 5, false, false, false, -1, false)
 }
 
+// TODO:有时该测试会超时，原因不明
 func TestSpeed3A(t *testing.T) {
 	GenericTestSpeed(t, "3A", -1)
 }
 
-// TODO:有时该测试会一直卡住，通过不了，原因不明。
 func TestConcurrent3A(t *testing.T) {
 	// 测试：多个客户端（3A）...
 	GenericTest(t, "3A", 5, 5, false, false, false, -1, false)
 }
 
-// TODO:有时该测试会一直卡住，通过不了，原因不明。
 func TestUnreliable3A(t *testing.T) {
 	// 测试：不可靠网络，多个客户端（3A）...
 	GenericTest(t, "3A", 5, 5, true, false, false, -1, false)
@@ -696,6 +695,7 @@ func TestSnapshotUnreliableRecoverConcurrentPartition3B(t *testing.T) {
 	GenericTest(t, "3B", 5, 5, true, true, true, 1000, false)
 }
 
+// TODO:该测试有时会出错，会报错 "history is not linearizable"，原因不明。
 func TestSnapshotUnreliableRecoverConcurrentPartitionLinearizable3B(t *testing.T) {
 	// 测试：不可靠网络、重启、分区、快照、随机 key、多客户端（3B）...
 	GenericTest(t, "3B", 15, 7, true, true, true, 1000, true)

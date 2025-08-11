@@ -69,7 +69,8 @@ func (kv *KVServer) createCommitSubscription(logIndex int) chan Op {
 	defer kv.mu.Unlock()
 
 	if _, exists := kv.commitSubs[logIndex]; exists {
-		panic(fmt.Sprintf("duplicate commit subscription for logIndex=%d", logIndex))
+		// TODO:忽略该错误，因为在提交 logIndex 的日志条目时，存在当前节点是 Leader 节点，但在某一时刻失去领导权，重新选举后又成为 Leader 节点的情况。
+		//panic(fmt.Sprintf("duplicate commit subscription for logIndex=%d", logIndex))
 	}
 
 	ch := make(chan Op, 1)
@@ -90,21 +91,26 @@ func (kv *KVServer) popCommitSubscription(logIndex int) chan Op {
 // 它还会通知订阅者（通过createCommitSubscription注册）。
 func (kv *KVServer) runUpdater() {
 	go func() {
-		for applyMsg := range kv.applyCh {
-			DPrintf("[%d] applyMsg: %+v", kv.me, applyMsg)
-			// 处理 applyMsg 中的普通命令。
-			if applyMsg.CommandValid {
-				// TODO:
-				// 	代码解释:
-				//		1. applyMsg 是从 applyCh 通道接收到的 ApplyMsg 类型的对象
-				//		2. applyMsg.Command 是一个空接口类型 any（interface{}），可以存储任何类型的值
-				//		3. .Command.(Op) 表示将这个接口值转换（断言）为 Op 类型
-				//		4. 转换后的值被赋给变量 op
-				switch applyMsg.Command.(type) {
-				case raft.EmptyCommand:
-					// 处理 EmptyCommand 类型，啥也不做，TODO:目前在 KVServer 中不会出现该类型，因为如果在 raft 中使用 EmptyCommand 进行新 Leader 的初次提交，相关测试会通过不了
-				case Op:
-					// 处理 AnotherType 类型
+		// 定时检查服务器是否被杀死
+		timer := time.NewTimer(CheckServerKilledInterval)
+		defer timer.Stop()
+		// 持续运行，直到服务器被杀死。
+		for kv.killed() == false {
+			select {
+			case <-timer.C:
+				timer.Stop()
+				timer.Reset(CheckServerKilledInterval)
+				continue
+			case applyMsg := <-kv.applyCh:
+				DPrintf("[%d] applyMsg: %+v", kv.me, applyMsg)
+				// 处理 applyMsg 中的普通命令。
+				if applyMsg.CommandValid {
+					// TODO:
+					// 	代码解释:
+					//		1. applyMsg 是从 applyCh 通道接收到的 ApplyMsg 类型的对象
+					//		2. applyMsg.Command 是一个空接口类型 any（interface{}），可以存储任何类型的值
+					//		3. .Command.(Op) 表示将这个接口值转换（断言）为 Op 类型
+					//		4. 转换后的值被赋给变量 op
 					op := applyMsg.Command.(Op)
 					// 重复命令检测。
 					// 只有当请求id高于该客户端最后一个请求的id时，才接受此请求。
@@ -119,6 +125,7 @@ func (kv *KVServer) runUpdater() {
 							op.ResultValue, op.ResultFound = kv.ds.Get(op.Key)
 						}
 					} else {
+						kv.mu.Lock()
 						kv.lastRequestIdPerClient[op.ClientId] = op.RequestId
 						switch op.OpType {
 						case GET:
@@ -133,6 +140,7 @@ func (kv *KVServer) runUpdater() {
 						default:
 							panic(fmt.Errorf("unexpected command %v", op))
 						}
+						kv.mu.Unlock()
 					}
 
 					// 将此命令转发给对其索引感兴趣的订阅者，并关闭订阅 - 它是一次性使用的。
@@ -161,20 +169,19 @@ func (kv *KVServer) runUpdater() {
 						//			2.如果sub里没有数据，读取会立即返回该类型的零值，并且ok==false（如v, ok := <-sub），表示channel已关闭且无数据。
 						close(sub)
 					}
-				default:
-					// 未知类型处理
-					continue
-				}
 
-				//// 在 Raft 日志变得很大时创建一个快照。
-				//kv.saveSnapshot(applyMsg.CommandIndex)
-			} else if applyMsg.SnapshotValid {
-				// 处理 applyMsg 中的快照。
-				kv.mu.Lock()
-				kv.installSnapshot(applyMsg.SnapshotTerm, applyMsg.SnapshotIndex, applyMsg.Snapshot)
-				kv.mu.Unlock()
-			} else {
-				panic(fmt.Sprintf("unexpected applyMsg %v", applyMsg))
+					// 在 Raft 日志变得很大时创建一个快照。
+					kv.saveSnapshot(applyMsg.CommandIndex)
+				} else if applyMsg.SnapshotValid {
+					// 处理 applyMsg 中的快照。
+					kv.installSnapshot(applyMsg.SnapshotTerm, applyMsg.SnapshotIndex, applyMsg.Snapshot)
+				} else {
+					panic(fmt.Sprintf("unexpected applyMsg %v", applyMsg))
+				}
+				if !timer.Stop() {
+					<-timer.C // 如果定时器已经触发，则从通道中读取并丢弃事件
+				}
+				timer.Reset(CheckServerKilledInterval)
 			}
 		}
 	}()
@@ -182,6 +189,11 @@ func (kv *KVServer) runUpdater() {
 
 // saveSnapshot 在 Raft 日志变得很大时创建一个快照。
 func (kv *KVServer) saveSnapshot(logIndex int) {
+	// 如果服务器已被杀死，则不进行快照。
+	if kv.killed() == true {
+		return
+	}
+
 	kv.mu.Lock()
 	defer kv.mu.Unlock()
 	if kv.maxraftstate == -1 || logIndex <= 0 || kv.rf.RaftStateSize() < kv.maxraftstate {
@@ -192,15 +204,24 @@ func (kv *KVServer) saveSnapshot(logIndex int) {
 	w := new(bytes.Buffer)
 	e := labgob.NewEncoder(w)
 	// TODO:只编码存储kv.ds.Data(该字段必须大写，一是编码需要，而是外部访问需要)。如果编码kv.ds的话会报错:labgob error: lower-case field %v of %v in RPC or persist/snapshot will break your Raft
-	e.Encode(kv.ds.Data)
-	e.Encode(kv.lastRequestIdPerClient)
+	if e.Encode(kv.ds.Data) != nil || e.Encode(kv.lastRequestIdPerClient) != nil {
+		log.Fatalf("kvserver[%d] saveSnapshot encode error: ds.Data=%+v, lastRequestIdPerClient=%+v", kv.me, kv.ds.Data, kv.lastRequestIdPerClient)
+	}
 	data := w.Bytes()
+	DPrintf("[%d] saveSnapshot: logIndex=%d, snapshotLength=%+v, ds.Data=%+v, lastRequestIdPerClient=%+v", kv.me, logIndex, len(data), kv.ds.Data, kv.lastRequestIdPerClient)
 	kv.rf.Snapshot(logIndex, data)
 }
 
 // installSnapshot 安装快照，应用到状态机。
 // TODO:安装快照时，需要为 KVServe 加锁。
 func (kv *KVServer) installSnapshot(lastIncludedTerm int, lastIncludedIndex int, snapshot []byte) {
+	// 如果服务器已被杀死，则不安装快照。
+	if kv.killed() == true {
+		return
+	}
+
+	kv.mu.Lock()
+	defer kv.mu.Unlock()
 	ok := kv.rf.CondInstallSnapshot(lastIncludedTerm, lastIncludedIndex, snapshot)
 	if !ok {
 		DPrintf("[%d] installSnapshot failed: lastIncludedTerm=%d, lastIncludedIndex=%d", kv.me, lastIncludedTerm, lastIncludedIndex)
@@ -210,24 +231,42 @@ func (kv *KVServer) installSnapshot(lastIncludedTerm int, lastIncludedIndex int,
 	// 数据解码应用到状态机
 	r := bytes.NewBuffer(snapshot)
 	d := labgob.NewDecoder(r)
-	d.Decode(kv.ds.Data)
-	d.Decode(kv.lastRequestIdPerClient)
-	DPrintf("[%d] installSnapshot success: lastIncludedTerm=%d, lastIncludedIndex=%d, ds=%+v, lastRequestIdPerClient=%+v", kv.me, lastIncludedTerm, lastIncludedIndex, kv.ds, kv.lastRequestIdPerClient)
+	// TODO:注意解码需使用 &运算符
+	if d.Decode(&kv.ds.Data) != nil || d.Decode(&kv.lastRequestIdPerClient) != nil {
+		log.Fatalf("kvserver[%d] installSnapshot decode error: snapshot=%+v", kv.me, snapshot)
+	}
+	DPrintf("[%d] installSnapshot success: lastIncludedTerm=%d, lastIncludedIndex=%d, snapshotLength=%+v, ds.Data=%+v, lastRequestIdPerClient=%+v", kv.me, lastIncludedTerm, lastIncludedIndex, len(snapshot), kv.ds.Data, kv.lastRequestIdPerClient)
 }
 
 // installSnapshotForServerInit 在服务器初始化时安装快照。
-// TODO:安装快照时，需要为 KVServe 加锁。
 func (kv *KVServer) installSnapshotForServerInit() {
+	kv.mu.Lock()
+	defer kv.mu.Unlock()
+	// 获取
+	snapshot := kv.rf.ReadSnapshot()
+	if snapshot == nil || len(snapshot) <= 0 {
+		DPrintf("[%d] installSnapshotForServerInit: no snapshot found", kv.me)
+		return
+	}
+
 	// 数据解码应用到状态机
-	r := bytes.NewBuffer(kv.rf.ReadSnapshot())
+	r := bytes.NewBuffer(snapshot)
 	d := labgob.NewDecoder(r)
-	d.Decode(kv.ds.Data)
-	d.Decode(kv.lastRequestIdPerClient)
+	// TODO:注意解码需使用 &运算符
+	if d.Decode(&kv.ds.Data) != nil || d.Decode(&kv.lastRequestIdPerClient) != nil {
+		log.Fatalf("kvserver[%d] installSnapshotForServerInit decode error: snapshotLength=%+v", kv.me, len(snapshot))
+	}
+	DPrintf("[%d] installSnapshotForServerInit snapshotLength=%v, ds.Data=%+v, lastRequestIdPerClient=%+v", kv.me, len(snapshot), kv.ds.Data, kv.lastRequestIdPerClient)
 }
 
 func (kv *KVServer) Get(args *GetArgs, reply *GetReply) {
 	// 你的代码写在这里。
+	// 如果服务器已被杀死，则不处理请求。
+	if kv.killed() == true {
+		return
+	}
 	DPrintf("[%d] Get args: %+v", kv.me, args)
+	fmt.Printf("[%d] Get args: %+v\n", kv.me, args)
 
 	// 创建一个 Op 结构体在 Raft 集群中提交。
 	op := Op{
@@ -243,6 +282,7 @@ func (kv *KVServer) Get(args *GetArgs, reply *GetReply) {
 	if !isLeader {
 		reply.Err = ErrWrongLeader
 		DPrintf("[%d] Get reply: %+v", kv.me, reply)
+		//fmt.Printf("[%d] Get reply: %+v\n", kv.me, reply)
 		return
 	}
 
@@ -250,7 +290,7 @@ func (kv *KVServer) Get(args *GetArgs, reply *GetReply) {
 	sub := kv.createCommitSubscription(logIndex)
 
 	// 添加超时机制
-	timeout := time.NewTimer(1 * time.Second) // 1秒超时
+	timeout := time.NewTimer(RpcTimeOut)
 	defer timeout.Stop()
 
 	// 等待sub通道：当Raft日志在logIndex位置有提交时，updater将传递一个值。
@@ -283,11 +323,17 @@ func (kv *KVServer) Get(args *GetArgs, reply *GetReply) {
 		reply.Err = ErrTimeOut
 	}
 	DPrintf("[%d] Get reply: %+v", kv.me, reply)
+	//fmt.Printf("[%d] Get reply: %+v\n", kv.me, reply)
 }
 
 func (kv *KVServer) PutAppend(args *PutAppendArgs, reply *PutAppendReply) {
 	// 你的代码写在这里。
+	// 如果服务器已被杀死，则不处理请求。
+	if kv.killed() == true {
+		return
+	}
 	DPrintf("[%d] PutAppend args: %+v", kv.me, args)
+	//fmt.Printf("[%d] PutAppend reply: %+v\n", kv.me, reply)
 
 	// 创建一个 Op 结构体在 Raft 集群中提交。
 	op := Op{
@@ -304,6 +350,7 @@ func (kv *KVServer) PutAppend(args *PutAppendArgs, reply *PutAppendReply) {
 	if !isLeader {
 		reply.Err = ErrWrongLeader
 		DPrintf("[%d] PutAppend reply: %+v", kv.me, reply)
+		//fmt.Printf("[%d] PutAppend reply: %+v\n", kv.me, reply)
 		return
 	}
 
@@ -311,7 +358,7 @@ func (kv *KVServer) PutAppend(args *PutAppendArgs, reply *PutAppendReply) {
 	sub := kv.createCommitSubscription(logIndex)
 
 	// 添加超时机制
-	timeout := time.NewTimer(1 * time.Second) // 1秒超时
+	timeout := time.NewTimer(RpcTimeOut)
 	defer timeout.Stop()
 
 	// 等待sub通道：当Raft日志在logIndex位置有提交时，updater将传递一个值。
@@ -335,6 +382,7 @@ func (kv *KVServer) PutAppend(args *PutAppendArgs, reply *PutAppendReply) {
 		reply.Err = ErrTimeOut
 	}
 	DPrintf("[%d] PutAppend reply: %+v", kv.me, reply)
+	//fmt.Printf("[%d] PutAppend reply: %+v\n", kv.me, reply)
 }
 
 // 当测试器不再需要某个 KVServer 实例时会调用 Kill()。
@@ -345,6 +393,7 @@ func (kv *KVServer) Kill() {
 	atomic.StoreInt32(&kv.dead, 1)
 	kv.rf.Kill()
 	// 如果需要，可以在这里添加你的代码。
+	DPrintf("[%d] KVServer killed", kv.me)
 }
 
 func (kv *KVServer) killed() bool {
@@ -375,9 +424,7 @@ func StartKVServer(servers []*labrpc.ClientEnd, me int, persister *raft.Persiste
 	kv.ds = NewDataStore()
 
 	// 你可能需要在这里添加初始化代码。
-	kv.mu.Lock()
 	kv.installSnapshotForServerInit()
-	kv.mu.Unlock()
 	kv.runUpdater()
 
 	return kv
