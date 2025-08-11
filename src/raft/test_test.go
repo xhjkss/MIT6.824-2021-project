@@ -980,7 +980,6 @@ func TestReliableChurn2C(t *testing.T) {
 	internalChurn(t, false)
 }
 
-// TODO:有时该测试会一直卡住，通过不了，原因不明。
 func TestUnreliableChurn2C(t *testing.T) {
 	internalChurn(t, true)
 }
