@@ -15,7 +15,7 @@ func check(t *testing.T, groups []int, ck *Clerk) {
 		t.Fatalf("wanted %v groups, got %v", len(groups), len(c.Groups))
 	}
 
-	// are the groups as expected?
+	// 检查分组是否符合预期？
 	for _, g := range groups {
 		_, ok := c.Groups[g]
 		if ok != true {
@@ -23,7 +23,7 @@ func check(t *testing.T, groups []int, ck *Clerk) {
 		}
 	}
 
-	// any un-allocated shards?
+	// 是否有未分配的分片？
 	if len(groups) > 0 {
 		for s, g := range c.Shards {
 			_, ok := c.Groups[g]
@@ -33,7 +33,7 @@ func check(t *testing.T, groups []int, ck *Clerk) {
 		}
 	}
 
-	// more or less balanced sharding?
+	// 分片分配是否大致均衡？
 	counts := map[int]int{}
 	for _, g := range c.Shards {
 		counts[g] += 1
@@ -385,7 +385,7 @@ func TestMulti(t *testing.T) {
 	if !isLeader {
 		t.Fatalf("Leader not found")
 	}
-	c := ck.Query(-1) // Config leader claims
+	c := ck.Query(-1) // 领导者声称的配置
 
 	cfg.ShutdownServer(leader)
 
