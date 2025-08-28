@@ -555,6 +555,12 @@ func (rf *Raft) AppendEntries(args *AppendEntriesArgs, reply *AppendEntriesReply
 		//		2.将领导者发送的新日志条目（args.Entries[newEntriesIndex:]）附加到保留的日志后面
 		//		3.用这个新组合替换当前节点的整个日志
 		rf.log = append(rf.log[:rf.logIndex2sliceIndex(logInsertIndex)], args.Entries[newEntriesIndex:]...)
+		entries := args.Entries[newEntriesIndex:]
+		for _, entry := range entries {
+			if entry.Command == nil {
+				fmt.Printf("[%d] AppendEntries reply: %+v", rf.me, reply)
+			}
+		}
 		// 持久化 Raft 状态，保存新的日志条目。
 		rf.persist()
 	}
@@ -1085,6 +1091,43 @@ func (rf *Raft) startLeader() {
 	go rf.startLeaderHeartbeat()
 }
 
+// CheckEmptyLogForLeader 在当前节点是 Leader 时进行空日志检测，判断在当前节点身为 Leader 时，是否在当前任期内是否提交过日志条目。
+// true 表示在当前任期内提交过日志条目，false 表示没有提交过日志条目。
+// 该方法用于暴露给应用层使用。
+func (rf *Raft) CheckEmptyLogForLeader() bool {
+	rf.mu.Lock()
+	defer rf.mu.Unlock()
+
+	// 如果 Raft 实例已被杀死，则返回 false。
+	if rf.killed() {
+		return false
+	}
+
+	// 如果当前状态不是 Leader，则返回 false
+	if rf.state != Leader {
+		return false
+	}
+
+	// 特殊判断
+	if len(rf.log) <= 1 || rf.lastIncludedTerm != rf.currentTerm {
+		return false
+	}
+
+	// 遍历日志切片，检查在当前任期内是否有日志条目
+	for i := len(rf.log) - 1; i > 0; i-- {
+		if rf.log[i].Term > rf.currentTerm {
+			return false
+		}
+		if rf.log[i].Term == rf.currentTerm {
+			return true
+		}
+		if rf.log[i].Term < rf.currentTerm {
+			return false
+		}
+	}
+	return false
+}
+
 // startLeaderHeartbeat 定时发送心跳，每隔 heartbeatTimeout 时间发送一次心跳。
 func (rf *Raft) startLeaderHeartbeat() {
 	DPrintf("[%d] starting leader heartbeat", rf.me)
@@ -1181,7 +1224,13 @@ func (rf *Raft) leaderSendAppendEntries(peerId int) {
 	ni := rf.nextIndex[peerId]
 	prevLogIndex := ni - 1
 	prevLogTerm, _ := rf.logTerm(prevLogIndex)
-	entries := rf.log[rf.logIndex2sliceIndex(ni):] // 获取要发送的日志条目
+	sliceIndex := rf.logIndex2sliceIndex(ni)
+	var entries []LogEntry
+	if sliceIndex >= 1 {
+		entries = rf.log[sliceIndex:]
+	} else {
+		entries = make([]LogEntry, 0)
+	}
 	rf.mu.Unlock()
 
 	// TODO:构造论文中图2完整的 AppendEntries RPC 的参数。
