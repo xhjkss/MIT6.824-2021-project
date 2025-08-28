@@ -31,7 +31,7 @@ func makeSeed() int64 {
 	return x
 }
 
-// Randomize server handles
+// 随机化服务器句柄
 func random_handles(kvh []*labrpc.ClientEnd) []*labrpc.ClientEnd {
 	sa := make([]*labrpc.ClientEnd, len(kvh))
 	copy(sa, kvh)
@@ -54,14 +54,14 @@ type config struct {
 	mu    sync.Mutex
 	t     *testing.T
 	net   *labrpc.Network
-	start time.Time // time at which make_config() was called
+	start time.Time // 调用 make_config() 时的时间
 
 	nctrlers      int
 	ctrlerservers []*shardctrler.ShardCtrler
 	mck           *shardctrler.Clerk
 
 	ngroups int
-	n       int // servers per k/v group
+	n       int // 每个 k/v 组的服务器数量
 	groups  []*group
 
 	clerks       map[*Clerk][]string
@@ -70,7 +70,7 @@ type config struct {
 }
 
 func (cfg *config) checkTimeout() {
-	// enforce a two minute real-time limit on each test
+	// 强制每个测试的真实时间限制为两分钟
 	if !cfg.t.Failed() && time.Since(cfg.start) > 120*time.Second {
 		cfg.t.Fatal("test took longer than 120 seconds")
 	}
@@ -87,7 +87,7 @@ func (cfg *config) cleanup() {
 	cfg.checkTimeout()
 }
 
-// check that no server's log is too big.
+// 检查所有服务器的日志是否过大。
 func (cfg *config) checklogs() {
 	for gi := 0; gi < cfg.ngroups; gi++ {
 		for i := 0; i < cfg.n; i++ {
@@ -104,13 +104,13 @@ func (cfg *config) checklogs() {
 	}
 }
 
-// controler server name for labrpc.
+// labrpc 控制器服务器名称。
 func (cfg *config) ctrlername(i int) string {
 	return "ctrler" + strconv.Itoa(i)
 }
 
-// shard server name for labrpc.
-// i'th server of group gid.
+// labrpc 的分片服务器名称。
+// gid 组的第 i 个服务器。
 func (cfg *config) servername(gid int, i int) string {
 	return "server-" + strconv.Itoa(gid) + "-" + strconv.Itoa(i)
 }
@@ -119,7 +119,7 @@ func (cfg *config) makeClient() *Clerk {
 	cfg.mu.Lock()
 	defer cfg.mu.Unlock()
 
-	// ClientEnds to talk to controler service.
+	// 用于与控制器服务通信的 ClientEnds。
 	ends := make([]*labrpc.ClientEnd, cfg.nctrlers)
 	endnames := make([]string, cfg.n)
 	for j := 0; j < cfg.nctrlers; j++ {
@@ -152,14 +152,14 @@ func (cfg *config) deleteClient(ck *Clerk) {
 	delete(cfg.clerks, ck)
 }
 
-// Shutdown i'th server of gi'th group, by isolating it
+// 通过隔离 gi 组中的第 i 个服务器来关闭它
 func (cfg *config) ShutdownServer(gi int, i int) {
 	cfg.mu.Lock()
 	defer cfg.mu.Unlock()
 
 	gg := cfg.groups[gi]
 
-	// prevent this server from sending
+	// 阻止该服务器发送消息
 	for j := 0; j < len(gg.servers); j++ {
 		name := gg.endnames[i][j]
 		cfg.net.Enable(name, false)
@@ -169,18 +169,13 @@ func (cfg *config) ShutdownServer(gi int, i int) {
 		cfg.net.Enable(name, false)
 	}
 
-	// disable client connections to the server.
-	// it's important to do this before creating
-	// the new Persister in saved[i], to avoid
-	// the possibility of the server returning a
-	// positive reply to an Append but persisting
-	// the result in the superseded Persister.
+	// 禁用客户端到该服务器的连接。
+	// 在创建 saved[i] 的新 Persister 之前执行此操作非常重要，
+	// 以避免服务器对 Append 返回正面回复，但结果却持久化在被替换的 Persister 中。
 	cfg.net.DeleteServer(cfg.servername(gg.gid, i))
 
-	// a fresh persister, in case old instance
-	// continues to update the Persister.
-	// but copy old persister's content so that we always
-	// pass Make() the last persisted state.
+	// 新建一个 persister，以防旧实例继续更新 Persister。
+	// 但要复制旧 persister 的内容，这样我们总是传递给 Make() 的是最后一次持久化的状态。
 	if gg.saved[i] != nil {
 		gg.saved[i] = gg.saved[i].Copy()
 	}
@@ -200,20 +195,19 @@ func (cfg *config) ShutdownGroup(gi int) {
 	}
 }
 
-// start i'th server in gi'th group
+// 启动 gi 组中的第 i 个服务器
 func (cfg *config) StartServer(gi int, i int) {
 	cfg.mu.Lock()
 
 	gg := cfg.groups[gi]
 
-	// a fresh set of outgoing ClientEnd names
-	// to talk to other servers in this group.
+	// 一组新的 ClientEnd 名称，用于与本组中的其他服务器通信。
 	gg.endnames[i] = make([]string, cfg.n)
 	for j := 0; j < cfg.n; j++ {
 		gg.endnames[i][j] = randstring(20)
 	}
 
-	// and the connections to other servers in this group.
+	// 以及与本组其他服务器的连接。
 	ends := make([]*labrpc.ClientEnd, cfg.n)
 	for j := 0; j < cfg.n; j++ {
 		ends[j] = cfg.net.MakeEnd(gg.endnames[i][j])
@@ -221,7 +215,7 @@ func (cfg *config) StartServer(gi int, i int) {
 		cfg.net.Enable(gg.endnames[i][j], true)
 	}
 
-	// ends to talk to shardctrler service
+	// 用于与 shardctrler 服务通信的 ends
 	mends := make([]*labrpc.ClientEnd, cfg.nctrlers)
 	gg.mendnames[i] = make([]string, cfg.nctrlers)
 	for j := 0; j < cfg.nctrlers; j++ {
@@ -231,11 +225,8 @@ func (cfg *config) StartServer(gi int, i int) {
 		cfg.net.Enable(gg.mendnames[i][j], true)
 	}
 
-	// a fresh persister, so old instance doesn't overwrite
-	// new instance's persisted state.
-	// give the fresh persister a copy of the old persister's
-	// state, so that the spec is that we pass StartKVServer()
-	// the last persisted state.
+	// 新建一个 persister，这样旧实例不会覆盖新实例的持久化状态。
+	// 给新的 persister 一个旧 persister 的副本，这样我们传递给 StartKVServer() 的就是最后一次持久化的状态。
 	if gg.saved[i] != nil {
 		gg.saved[i] = gg.saved[i].Copy()
 	} else {
@@ -268,7 +259,7 @@ func (cfg *config) StartGroup(gi int) {
 }
 
 func (cfg *config) StartCtrlerserver(i int) {
-	// ClientEnds to talk to other controler replicas.
+	// ClientEnds 用于与其他控制器副本通信。
 	ends := make([]*labrpc.ClientEnd, cfg.nctrlers)
 	for j := 0; j < cfg.nctrlers; j++ {
 		endname := randstring(20)
@@ -290,7 +281,7 @@ func (cfg *config) StartCtrlerserver(i int) {
 }
 
 func (cfg *config) shardclerk() *shardctrler.Clerk {
-	// ClientEnds to talk to ctrler service.
+	// 用于与控制器服务通信的 ClientEnds。
 	ends := make([]*labrpc.ClientEnd, cfg.nctrlers)
 	for j := 0; j < cfg.nctrlers; j++ {
 		name := randstring(20)
@@ -302,7 +293,7 @@ func (cfg *config) shardclerk() *shardctrler.Clerk {
 	return shardctrler.MakeClerk(ends)
 }
 
-// tell the shardctrler that a group is joining.
+// 通知 shardctrler 有一个分组正在加入。
 func (cfg *config) join(gi int) {
 	cfg.joinm([]int{gi})
 }
@@ -320,7 +311,7 @@ func (cfg *config) joinm(gis []int) {
 	cfg.mck.Join(m)
 }
 
-// tell the shardctrler that a group is leaving.
+// 通知 shardctrler 有一个分组正在离开。
 func (cfg *config) leave(gi int) {
 	cfg.leavem([]int{gi})
 }
@@ -349,7 +340,7 @@ func make_config(t *testing.T, n int, unreliable bool, maxraftstate int) *config
 	cfg.net = labrpc.MakeNetwork()
 	cfg.start = time.Now()
 
-	// controler
+	// 控制器
 	cfg.nctrlers = 3
 	cfg.ctrlerservers = make([]*shardctrler.ShardCtrler, cfg.nctrlers)
 	for i := 0; i < cfg.nctrlers; i++ {
@@ -374,7 +365,7 @@ func make_config(t *testing.T, n int, unreliable bool, maxraftstate int) *config
 	}
 
 	cfg.clerks = make(map[*Clerk][]string)
-	cfg.nextClientId = cfg.n + 1000 // client ids start 1000 above the highest serverid
+	cfg.nextClientId = cfg.n + 1000 // 客户端ID从最高服务器ID加1000开始
 
 	cfg.net.Reliable(!unreliable)
 

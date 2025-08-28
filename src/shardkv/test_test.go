@@ -20,9 +20,7 @@ func check(t *testing.T, ck *Clerk, key string, value string) {
 	}
 }
 
-//
-// test static 2-way sharding, without shard movement.
-//
+// 测试静态的双分片（2-way sharding），没有分片迁移。
 func TestStaticShards(t *testing.T) {
 	fmt.Printf("Test: static shards ...\n")
 
@@ -38,7 +36,7 @@ func TestStaticShards(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(20)
 		ck.Put(ka[i], va[i])
 	}
@@ -46,15 +44,14 @@ func TestStaticShards(t *testing.T) {
 		check(t, ck, ka[i], va[i])
 	}
 
-	// make sure that the data really is sharded by
-	// shutting down one shard and checking that some
-	// Get()s don't succeed.
+	// 验证数据确实被分片存储：
+	// 关闭一个分片后，检查部分 Get() 操作无法成功。
 	cfg.ShutdownGroup(1)
-	cfg.checklogs() // forbid snapshots
+	cfg.checklogs() // 禁止快照
 
 	ch := make(chan string)
 	for xi := 0; xi < n; xi++ {
-		ck1 := cfg.makeClient() // only one call allowed per client
+		ck1 := cfg.makeClient() // 每个客户端只允许一次调用
 		go func(i int) {
 			v := ck1.Get(ka[i])
 			if v != va[i] {
@@ -65,7 +62,7 @@ func TestStaticShards(t *testing.T) {
 		}(xi)
 	}
 
-	// wait a bit, only about half the Gets should succeed.
+	// 等待一会儿，应该只有大约一半的 Get 操作会成功。
 	ndone := 0
 	done := false
 	for done == false {
@@ -85,7 +82,7 @@ func TestStaticShards(t *testing.T) {
 		t.Fatalf("expected 5 completions with one shard dead; got %v\n", ndone)
 	}
 
-	// bring the crashed shard/group back to life.
+	// 让崩溃的分片/组重新启动。
 	cfg.StartGroup(1)
 	for i := 0; i < n; i++ {
 		check(t, ck, ka[i], va[i])
@@ -108,7 +105,7 @@ func TestJoinLeave(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(5)
 		ck.Put(ka[i], va[i])
 	}
@@ -134,7 +131,7 @@ func TestJoinLeave(t *testing.T) {
 		va[i] += x
 	}
 
-	// allow time for shards to transfer.
+	// 留出时间让分片迁移完成。
 	time.Sleep(1 * time.Second)
 
 	cfg.checklogs()
@@ -161,7 +158,7 @@ func TestSnapshot(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(20)
 		ck.Put(ka[i], va[i])
 	}
@@ -229,7 +226,7 @@ func TestMissChange(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(20)
 		ck.Put(ka[i], va[i])
 	}
@@ -315,7 +312,7 @@ func TestConcurrent1(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(5)
 		ck.Put(ka[i], va[i])
 	}
@@ -378,10 +375,7 @@ func TestConcurrent1(t *testing.T) {
 	fmt.Printf("  ... Passed\n")
 }
 
-//
-// this tests the various sources from which a re-starting
-// group might need to fetch shard contents.
-//
+// 该测试用于验证重启的分组需要从哪些不同来源获取分片内容。
 func TestConcurrent2(t *testing.T) {
 	fmt.Printf("Test: more concurrent puts and configuration changes...\n")
 
@@ -398,7 +392,7 @@ func TestConcurrent2(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(1)
 		ck.Put(ka[i], va[i])
 	}
@@ -535,7 +529,7 @@ func TestUnreliable1(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(5)
 		ck.Put(ka[i], va[i])
 	}
@@ -577,7 +571,7 @@ func TestUnreliable2(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(5)
 		ck.Put(ka[i], va[i])
 	}
@@ -644,7 +638,7 @@ func TestUnreliable3(t *testing.T) {
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = randstring(5)
 		start := int64(time.Since(begin))
 		ck.Put(ka[i], va[i])
@@ -731,14 +725,11 @@ func TestUnreliable3(t *testing.T) {
 	fmt.Printf("  ... Passed\n")
 }
 
-//
-// optional test to see whether servers are deleting
-// shards for which they are no longer responsible.
-//
+// 可选测试，用于验证服务器是否会删除不再负责的分片。
 func TestChallenge1Delete(t *testing.T) {
 	fmt.Printf("Test: shard deletion (challenge 1) ...\n")
 
-	// "1" means force snapshot after every log entry.
+	// “1”表示每写入一条日志就强制进行一次快照。
 	cfg := make_config(t, 3, false, 1)
 	defer cfg.cleanup()
 
@@ -746,7 +737,7 @@ func TestChallenge1Delete(t *testing.T) {
 
 	cfg.join(0)
 
-	// 30,000 bytes of total values.
+	// 总共 30,000 字节的 value 数据。
 	n := 30
 	ka := make([]string, n)
 	va := make([]string, n)
@@ -800,10 +791,10 @@ func TestChallenge1Delete(t *testing.T) {
 		}
 	}
 
-	// 27 keys should be stored once.
-	// 3 keys should also be stored in client dup tables.
-	// everything on 3 replicas.
-	// plus slop.
+	// 27 个 key 应该只存储一次。
+	// 3 个 key 还应该存储在客户端去重表中。
+	// 所有内容都在 3 个副本上。
+	// 还有一些冗余空间。
 	expected := 3 * (((n - 3) * 1000) + 2*3*1000 + 6000)
 	if total > expected {
 		t.Fatalf("snapshot + persisted Raft state are too big: %v > %v\n", total, expected)
@@ -816,11 +807,7 @@ func TestChallenge1Delete(t *testing.T) {
 	fmt.Printf("  ... Passed\n")
 }
 
-//
-// optional test to see whether servers can handle
-// shards that are not affected by a config change
-// while the config change is underway
-//
+// 可选测试，用于验证服务器在配置变更进行过程中，是否能正确处理未受影响的分片
 func TestChallenge2Unaffected(t *testing.T) {
 	fmt.Printf("Test: unaffected shard access (challenge 2) ...\n")
 
@@ -829,32 +816,31 @@ func TestChallenge2Unaffected(t *testing.T) {
 
 	ck := cfg.makeClient()
 
-	// JOIN 100
+	// 加入分组 100
 	cfg.join(0)
 
-	// Do a bunch of puts to keys in all shards
+	// 对所有分片的 key 执行一系列 put 操作
 	n := 10
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = "100"
 		ck.Put(ka[i], va[i])
 	}
 
-	// JOIN 101
+	// 加入分组 101
 	cfg.join(1)
 
-	// QUERY to find shards now owned by 101
+	// 查询当前由 101 分组拥有的分片
 	c := cfg.mck.Query(-1)
 	owned := make(map[int]bool, n)
 	for s, gid := range c.Shards {
 		owned[s] = gid == cfg.groups[1].gid
 	}
 
-	// Wait for migration to new config to complete, and for clients to
-	// start using this updated config. Gets to any key k such that
-	// owned[shard(k)] == true should now be served by group 101.
+	// 等待分片迁移到新配置完成，并且客户端开始使用这个更新后的配置。
+	// 对于任意 key k，如果 owned[shard(k)] == true，则现在应该由分组 101 提供服务。
 	<-time.After(1 * time.Second)
 	for i := 0; i < n; i++ {
 		if owned[i] {
@@ -863,17 +849,17 @@ func TestChallenge2Unaffected(t *testing.T) {
 		}
 	}
 
-	// KILL 100
+	// 杀死分组 100
 	cfg.ShutdownGroup(0)
 
-	// LEAVE 100
-	// 101 doesn't get a chance to migrate things previously owned by 100
+	// 离开分组 100
+	// 101 没有机会迁移之前属于 100 的分片
 	cfg.leave(0)
 
-	// Wait to make sure clients see new config
+	// 等待，确保客户端看到新的配置
 	<-time.After(1 * time.Second)
 
-	// And finally: check that gets/puts for 101-owned keys still complete
+	// 最后：检查由 101 分组拥有的 key 的 get/put 操作是否仍然可以正常完成
 	for i := 0; i < n; i++ {
 		shard := int(ka[i][0]) % 10
 		if owned[shard] {
@@ -886,11 +872,7 @@ func TestChallenge2Unaffected(t *testing.T) {
 	fmt.Printf("  ... Passed\n")
 }
 
-//
-// optional test to see whether servers can handle operations on shards that
-// have been received as a part of a config migration when the entire migration
-// has not yet completed.
-//
+// 可选测试，用于验证服务器在分片迁移过程中，能否正确处理那些已接收到但整个迁移尚未完成的分片上的操作。
 func TestChallenge2Partial(t *testing.T) {
 	fmt.Printf("Test: partial migration shard access (challenge 2) ...\n")
 
@@ -899,42 +881,40 @@ func TestChallenge2Partial(t *testing.T) {
 
 	ck := cfg.makeClient()
 
-	// JOIN 100 + 101 + 102
+	// 加入分组 100、101 和 102
 	cfg.joinm([]int{0, 1, 2})
 
-	// Give the implementation some time to reconfigure
+	// 给实现留出一些时间进行重新配置
 	<-time.After(1 * time.Second)
 
-	// Do a bunch of puts to keys in all shards
+	// 对所有分片的 key 执行一系列 put 操作
 	n := 10
 	ka := make([]string, n)
 	va := make([]string, n)
 	for i := 0; i < n; i++ {
-		ka[i] = strconv.Itoa(i) // ensure multiple shards
+		ka[i] = strconv.Itoa(i) // 确保分布到多个分片
 		va[i] = "100"
 		ck.Put(ka[i], va[i])
 	}
 
-	// QUERY to find shards owned by 102
+	// 查询由分组 102 拥有的分片
 	c := cfg.mck.Query(-1)
 	owned := make(map[int]bool, n)
 	for s, gid := range c.Shards {
 		owned[s] = gid == cfg.groups[2].gid
 	}
 
-	// KILL 100
+	// 杀死分组 100
 	cfg.ShutdownGroup(0)
 
-	// LEAVE 100 + 102
-	// 101 can get old shards from 102, but not from 100. 101 should start
-	// serving shards that used to belong to 102 as soon as possible
+	// 离开分组 100 和 102
+	// 101 可以从 102 获取旧分片，但不能从 100 获取。101 应该尽快开始提供原本属于 102 的分片服务
 	cfg.leavem([]int{0, 2})
 
-	// Give the implementation some time to start reconfiguration
-	// And to migrate 102 -> 101
+	// 给实现留出一些时间进行重新配置以及将分片从 102 迁移到 101
 	<-time.After(1 * time.Second)
 
-	// And finally: check that gets/puts for 101-owned keys now complete
+	// 最后：检查由 101 分组拥有的 key 的 get/put 操作是否仍然可以正常完成
 	for i := 0; i < n; i++ {
 		shard := key2shard(ka[i])
 		if owned[shard] {
