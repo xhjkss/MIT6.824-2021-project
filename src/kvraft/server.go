@@ -196,7 +196,7 @@ func (kv *KVServer) saveSnapshot(logIndex int) {
 
 	kv.mu.Lock()
 	defer kv.mu.Unlock()
-	if kv.maxraftstate == -1 || logIndex <= 0 || kv.rf.RaftStateSize() < kv.maxraftstate {
+	if kv.maxraftstate == -1 || logIndex <= 0 || kv.rf.RaftStateSize()*20 < kv.maxraftstate {
 		return
 	}
 
