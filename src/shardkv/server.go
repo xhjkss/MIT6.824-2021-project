@@ -14,10 +14,19 @@ import "sync/atomic"
 import "time"
 import "6.824/shardctrler"
 
-const Debug = true
+const Debug = false
 
 func DPrintf(format string, a ...interface{}) (n int, err error) {
 	if Debug {
+		log.Printf("[ShardKV]"+format, a...)
+	}
+	return
+}
+
+const Log = false
+
+func DLog(format string, a ...interface{}) (n int, err error) {
+	if Log {
 		log.Printf("[ShardKV]"+format, a...)
 	}
 	return
@@ -138,6 +147,7 @@ func (kv *ShardKV) runUpdater() {
 				continue
 			case applyMsg := <-kv.applyCh:
 				//DPrintf("[%d-%d] applyMsg: %+v", kv.gid, kv.me, applyMsg)
+				DLog("[%d-%d] applyMsg: %+v", kv.gid, kv.me, applyMsg)
 				// 处理 applyMsg 中的普通命令。
 				if applyMsg.CommandValid {
 					// TODO:
@@ -213,6 +223,7 @@ func (kv *ShardKV) applyConfigureOperation(op *Op) {
 	// 提取操作参数
 	nextConfig := op.Args.(shardctrler.Config)
 	DPrintf("[%d-%d] applyConfigureOperation nextConfig: %+v", kv.gid, kv.me, nextConfig)
+	DLog("[%d-%d] applyConfigureOperation nextConfig: %+v", kv.gid, kv.me, nextConfig)
 	// 判断配置编号是否递增，如果是递增的才能应用新的配置
 	if kv.currentConfig.Num+1 == nextConfig.Num {
 		// 更新分片状态
@@ -250,6 +261,7 @@ func (kv *ShardKV) applyConfigureOperation(op *Op) {
 		kv.lastConfig = kv.currentConfig.Copy()
 		kv.currentConfig = nextConfig.Copy()
 		DPrintf("[%d-%d] applyConfigureOperation currentConfig: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig, kv.shardsStatusString())
+		DLog("[%d-%d] applyConfigureOperation currentConfig: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig, kv.shardsStatusString())
 	}
 }
 
@@ -262,6 +274,7 @@ func (kv *ShardKV) applyShardsMigrationOperation(op *Op) {
 	shardId2ShardMap := getShardsReply.ShardId2ShardMap
 	configNum := getShardsReply.ConfigNum
 	DPrintf("[%d-%d] applyShardsMigrationOperation shardId2ShardMap: %+v, configNum: %d", kv.gid, kv.me, shardId2ShardMap, configNum)
+	DLog("[%d-%d] applyShardsMigrationOperation shardId2ShardMap: %+v, configNum: %d", kv.gid, kv.me, shardId2ShardMap, configNum)
 	// 判断配置编号是否一致
 	if configNum == kv.currentConfig.Num {
 		// 遍历所有需要迁移的分片
@@ -279,6 +292,7 @@ func (kv *ShardKV) applyShardsMigrationOperation(op *Op) {
 			}
 		}
 		DPrintf("[%d-%d] applyShardsMigrationOperation currentConfig: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig, kv.shardsStatusString())
+		DLog("[%d-%d] applyShardsMigrationOperation currentConfig: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig, kv.shardsStatusString())
 	}
 }
 
@@ -291,6 +305,7 @@ func (kv *ShardKV) applyGCOperation(op *Op) {
 	configNum := args.ConfigNum
 	shardIds := args.ShardIds
 	DPrintf("[%d-%d] applyGCOperation shardIds: %+v, configNum: %d", kv.gid, kv.me, shardIds, configNum)
+	DLog("[%d-%d] applyGCOperation shardIds: %+v, configNum: %d", kv.gid, kv.me, shardIds, configNum)
 	// 判断配置编号是否一致
 	if configNum == kv.currentConfig.Num {
 		// 遍历需要垃圾回收的分片
@@ -315,6 +330,7 @@ func (kv *ShardKV) applyGCOperation(op *Op) {
 			}
 		}
 		DPrintf("[%d-%d] applyGCOperation currentConfig: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig, kv.shardsStatusString())
+		DLog("[%d-%d] applyGCOperation currentConfig: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig, kv.shardsStatusString())
 	}
 	//// 差异处3
 	//else {
@@ -428,6 +444,7 @@ func (kv *ShardKV) saveSnapshot(logIndex int) {
 
 	data := w.Bytes()
 	DPrintf("[%d-%d] saveSnapshot: logIndex=%d, snapshotLength=%v, shardsStatus=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, logIndex, len(data), kv.shardsStatusString(), kv.lastConfig, kv.currentConfig)
+	DLog("[%d-%d] saveSnapshot: logIndex=%d, shardsStatus=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, logIndex, kv.shardsStatusString(), kv.lastConfig, kv.currentConfig)
 	kv.rf.Snapshot(logIndex, data)
 }
 
@@ -454,7 +471,8 @@ func (kv *ShardKV) installSnapshot(lastIncludedTerm int, lastIncludedIndex int, 
 	if d.Decode(&kv.shards) != nil || d.Decode(&kv.lastConfig) != nil || d.Decode(&kv.currentConfig) != nil {
 		log.Fatalf("[%d-%d] installSnapshot decode error: snapshotLength=%+v", kv.gid, kv.me, len(snapshot))
 	}
-	DPrintf("[%d-%d] installSnapshot success: lastIncludedTerm=%d, lastIncludedIndex=%d, snapshotLength=%v, shards=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, lastIncludedTerm, lastIncludedIndex, len(snapshot), kv.shards, kv.lastConfig, kv.currentConfig)
+	DPrintf("[%d-%d] installSnapshot success: lastIncludedTerm=%d, lastIncludedIndex=%d, snapshotLength=%v, shardsStatus=%v, shards=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, lastIncludedTerm, lastIncludedIndex, len(snapshot), kv.shardsStatusString(), kv.shards, kv.lastConfig, kv.currentConfig)
+	DLog("[%d-%d] installSnapshot success: lastIncludedTerm=%d, lastIncludedIndex=%d, shardsStatus=%v, shards=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, lastIncludedTerm, lastIncludedIndex, kv.shardsStatusString(), kv.shards, kv.lastConfig, kv.currentConfig)
 }
 
 // installSnapshotForServerInit 在服务器初始化时安装快照。
@@ -462,7 +480,7 @@ func (kv *ShardKV) installSnapshotForServerInit() {
 	kv.mu.Lock()
 	defer kv.mu.Unlock()
 	// 获取
-	snapshot := kv.rf.ReadSnapshot()
+	snapshot, lastIncludedIndex := kv.rf.ReadSnapshotAndLastIncludedIndex()
 	if snapshot == nil || len(snapshot) <= 0 {
 		DPrintf("[%d-%d] installSnapshotForServerInit: no snapshot found", kv.gid, kv.me)
 		return
@@ -475,7 +493,8 @@ func (kv *ShardKV) installSnapshotForServerInit() {
 	if d.Decode(&kv.shards) != nil || d.Decode(&kv.lastConfig) != nil || d.Decode(&kv.currentConfig) != nil {
 		log.Fatalf("[%d-%d] installSnapshotForServerInit decode error: snapshotLength=%+v", kv.gid, kv.me, len(snapshot))
 	}
-	DPrintf("[%d-%d] installSnapshotForServerInit success: snapshotLength=%v, lastIncludedIndex=%d, shardsStatus=%+v,shards=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, len(snapshot), kv.shardsStatusString(), kv.shards, kv.lastConfig, kv.currentConfig)
+	DPrintf("[%d-%d] installSnapshotForServerInit success: snapshotLength=%v, shardsStatus=%+v,shards=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, len(snapshot), kv.shardsStatusString(), kv.shards, kv.lastConfig, kv.currentConfig)
+	DLog("[%d-%d] installSnapshotForServerInit success: lastIncludedIndex=%d, shardsStatus=%+v,shards=%+v, lastConfig=%+v, currentConfig=%+v", kv.gid, kv.me, lastIncludedIndex, kv.shardsStatusString(), kv.shards, kv.lastConfig, kv.currentConfig)
 }
 
 func (kv *ShardKV) Get(args *GetArgs, reply *GetReply) {
@@ -784,6 +803,7 @@ func (kv *ShardKV) configureAction() {
 	for _, shard := range kv.shards {
 		if shard.Status != Serving && shard.Status != NotServing {
 			DPrintf("[%d-%d] configureAction: cannot perform nextConfig(nextConfig.Num: %+v) because currentConfig.Shards: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig.Num+1, kv.currentConfig.Shards, kv.shardsStatusString())
+			DLog("[%d-%d] configureAction: cannot perform nextConfig(nextConfig.Num: %+v) because currentConfig.Shards: %+v, shardsStatus: %+v", kv.gid, kv.me, kv.currentConfig.Num+1, kv.currentConfig.Shards, kv.shardsStatusString())
 			canPerformNextConfig = false
 			kv.mu.Unlock()
 			return
@@ -803,6 +823,7 @@ func (kv *ShardKV) configureAction() {
 				Args:   nextConfig.Copy(),
 			}
 			DPrintf("[%d-%d] configureAction: perform nextConfig.Shards: %+v, currentConfig.Shards: %+v, shardsStatus: %+v", kv.gid, kv.me, nextConfig.Shards, kv.currentConfig.Shards, kv.shardsStatusString())
+			DLog("[%d-%d] configureAction: perform nextConfig.Shards: %+v, currentConfig.Shards: %+v, shardsStatus: %+v", kv.gid, kv.me, nextConfig.Shards, kv.currentConfig.Shards, kv.shardsStatusString())
 			kv.rf.Start(op)
 		}
 	}
@@ -845,6 +866,7 @@ func (kv *ShardKV) shardsMigrationAction() {
 						Args:   reply,
 					}
 					DPrintf("[%d-%d] shardsMigrationAction: send GetShards RPC to %+v, args %+v, reply %+v", kv.gid, kv.me, server, args, reply)
+					DLog("[%d-%d] shardsMigrationAction: send GetShards RPC to %+v, args %+v, reply %+v", kv.gid, kv.me, server, args, reply)
 					kv.rf.Start(op)
 				}
 			}
@@ -906,6 +928,7 @@ func (kv *ShardKV) gcAction() {
 				srv := kv.make_end(server)
 				if srv.Call("ShardKV.DeleteShards", &args, &reply) && reply.Err == OK {
 					DPrintf("[%d-%d] gcAction: send DeleteShards RPC to %+v, args %+v, reply %+v", kv.gid, kv.me, server, args, reply)
+					DLog("[%d-%d] gcAction: send DeleteShards RPC to %+v, args %+v, reply %+v", kv.gid, kv.me, server, args, reply)
 					// 将 DeleteShardsArgs 请求参数封装到 Op 结构体中，提交到 Raft 底层
 					op := Op{
 						//ServerId:  kv.me,// 该操作不需要使用 ServerId 字段，且不需要回复
@@ -955,9 +978,9 @@ func (kv *ShardKV) checkEmptyLogAction() {
 
 // monitor 相关线程执行对应操作的时间间隔
 const (
-	ConfigureMonitorInterval       time.Duration = time.Duration(50) * time.Millisecond
-	ShardsMigrationMonitorInterval time.Duration = time.Duration(50) * time.Millisecond
-	GCMonitorInterval              time.Duration = time.Duration(50) * time.Millisecond
+	ConfigureMonitorInterval       time.Duration = time.Duration(70) * time.Millisecond
+	ShardsMigrationMonitorInterval time.Duration = time.Duration(70) * time.Millisecond
+	GCMonitorInterval              time.Duration = time.Duration(70) * time.Millisecond
 	CheckEmptyLogInterval          time.Duration = time.Duration(100) * time.Millisecond
 )
 
